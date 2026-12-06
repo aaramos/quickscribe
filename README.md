@@ -35,9 +35,12 @@ To build the installer yourself, run `app/make_installer.sh`.
 ## How to use it
 
 - Hold **⌃⌘** to talk and release to insert. Press any other key or Esc to cancel.
-- Pick a mode with **⌃⌘1** Polish, **⌃⌘2** Concise or **⌃⌘3** Active Voice, from the
-  **Mode** submenu in the menu bar, or by saying "switch to concise" at the start of a
-  dictation. The submenu's title shows the mode in use.
+- Pick a mode with **⌃⌘1** Polish, **⌃⌘2** Concise, **⌃⌘3** Active Voice or **⌃⌘4** Prompt
+  Enhancer, from the **Mode** submenu in the menu bar, or by saying "switch to concise" at
+  the start of a dictation. The submenu's title shows the mode in use.
+- **Prompt Enhancer** is for talking to an AI chat box: say what you want, and it inserts
+  a clear, complete prompt in place of your words. It never answers the request itself.
+  It writes more than a cleanup does, so it may take a few seconds longer.
 - Hold **⌃⌘⇧** to Rewrite one dictation.
 - Edit each mode's instructions in **Settings…**, and try them on sample text there.
 

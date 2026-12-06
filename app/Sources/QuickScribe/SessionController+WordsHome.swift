@@ -74,6 +74,12 @@ extension SessionController {
         settings.cleanupUsesEndpoint ? .service : .apple
     }
 
+    /// The deadline that replaces Apple's per-length budget, or nil to keep it.
+    static func flatCleanupTimeout(profile: String, route: CleanupRoute) -> TimeInterval? {
+        if profile == FactoryPrompts.promptEnhancerID { return promptEnhancerTimeout }
+        return route == .service ? serviceCleanupTimeout : nil
+    }
+
     private func polishAndInsert(raw: String) {
         let gen = generation
         let prof = profile
@@ -88,7 +94,7 @@ extension SessionController {
                                            modelReady: modelReady,
                                            budget: AppInfo.ttiBudget(utteranceSeconds: captureSeconds),
                                            spent: spent,
-                                           serviceTimeout: route == .service ? Self.serviceCleanupTimeout : nil)
+                                           flatTimeout: Self.flatCleanupTimeout(profile: prof, route: route))
         guard case .askModel(let timeout, let tidied) = step else {
             carryOut(step)
             return
@@ -101,7 +107,7 @@ extension SessionController {
             let result: Result<String, Error>
             do {
                 result = .success(try await withDeadline(timeout) {
-                    try await cleaner.clean(tidied, instructions: instructions)
+                    try await cleaner.clean(FactoryPrompts.modelInput(tidied, mode: prof), instructions: instructions)
                 })
             } catch {
                 result = .failure(error)

@@ -52,7 +52,7 @@ final class PolishPlannerTests: XCTestCase {
         // Service route: flat 6.0 at every clip length, even past Apple's budget.
         for (budget, spent) in [(1.5, 0.0), (5.0, 1.0), (10.0, 9.9), (1.5, 2.0)] {
             XCTAssertEqual(PolishPlanner.firstStep(raw: "go", tidied: "go", modelReady: true,
-                                                   budget: budget, spent: spent, serviceTimeout: 6.0),
+                                                   budget: budget, spent: spent, flatTimeout: 6.0),
                            .askModel(timeout: 6.0, tidied: "go"), "\(budget)/\(spent)")
         }
     }

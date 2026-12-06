@@ -14,15 +14,16 @@ enum PolishPlanner {
         case insert(String, cleaned: Bool)
     }
 
-    /// `serviceTimeout` marks the custom cleanup route: a service answers over
-    /// the network and may be loading its model, so it gets a flat deadline of
-    /// its own at every clip length instead of Apple's shrinking budget.
-    /// Apple's route passes nil and keeps the budget math untouched.
+    /// `flatTimeout` is a deadline of its own at every clip length, in place of
+    /// Apple's shrinking budget. The custom cleanup route has one, because a
+    /// service answers over the network and may be loading its model, and so
+    /// does Prompt Enhancer, because it writes far more than a cleanup does.
+    /// Everything else passes nil and keeps the budget math untouched.
     static func firstStep(raw: String, tidied: String, modelReady: Bool, budget: Double, spent: TimeInterval,
-                          serviceTimeout: TimeInterval? = nil) -> Step {
+                          flatTimeout: TimeInterval? = nil) -> Step {
         guard !tidied.isEmpty else { return .insert(raw, cleaned: false) }
         guard modelReady else { return .insert(tidied, cleaned: false) }
-        if let serviceTimeout { return .askModel(timeout: serviceTimeout, tidied: tidied) }
+        if let flatTimeout { return .askModel(timeout: flatTimeout, tidied: tidied) }
         let remaining = budget - spent
         guard remaining > 0 else { return .insert(tidied, cleaned: false) }
         return .askModel(timeout: remaining, tidied: tidied)

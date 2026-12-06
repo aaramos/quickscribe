@@ -71,6 +71,7 @@ public enum ServicePrompts {
 
     public static let all: [String: String] = [
         "polish": polish, "concise": concise, "active_voice": activeVoice,
+        FactoryPrompts.promptEnhancerID: FactoryPrompts.promptEnhancer,
         FactoryPrompts.rewriteID: rewrite,
     ]
 }

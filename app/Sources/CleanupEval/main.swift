@@ -10,7 +10,7 @@ import QuickScribeCore
 // Usage:
 //   cleanup-eval speech <corpus.json> <audio-dir>               -> JSON lines
 //   cleanup-eval clean <corpus.json> <variant>                  -> JSON lines
-//       variants: rules | polish | concise | active_voice | rewrite
+//       variants: rules | polish | concise | active_voice | prompt_enhancer | rewrite
 //       ... or service_polish and friends, which run the person's service
 //   cleanup-eval limits
 //   cleanup-eval live <file.wav> ...
@@ -57,6 +57,7 @@ func instructions(_ variant: String) -> (String?, AppleCleaner.Filter) {
     case "concise": return (FactoryPrompts.concise, .permissive)
     case "active_voice": return (FactoryPrompts.activeVoice, .permissive)
     case "rewrite": return (FactoryPrompts.rewrite, .permissive)
+    case "prompt_enhancer", "service_prompt_enhancer": return (FactoryPrompts.promptEnhancer, .permissive)
     case "service_polish": return (ServicePrompts.polish, .permissive)
     case "service_concise": return (ServicePrompts.concise, .permissive)
     case "service_active_voice": return (ServicePrompts.activeVoice, .permissive)
@@ -80,7 +81,8 @@ func runClean(_ args: [String]) async throws {
         }
         let start = Date()
         do {
-            let text = try await cleaner.clean(tidied, instructions: prompt)
+            let text = try await cleaner.clean(FactoryPrompts.modelInput(tidied, mode: guardMode(variant)),
+                                               instructions: prompt)
             let seconds = Date().timeIntervalSince(start)
             if CleanupGuard.accepts(output: text, input: tidied, mode: guardMode(variant)) {
                 emit(["id": item.id, "text": text, "seconds": seconds])

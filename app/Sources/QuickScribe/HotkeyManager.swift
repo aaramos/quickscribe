@@ -61,11 +61,11 @@ final class HotkeyManager {
         hasCtrlCmd(flags) && mods(flags).contains(.maskShift)
     }
 
-    /// ⌃⌘ plus exactly one of the number keys 1, 2, 3 (virtual key codes 18-20),
+    /// ⌃⌘ plus exactly one of the number keys 1, 2, 3, 4 (virtual key codes 18-21),
     /// with no other modifier, picks that mode.
     static func modeIndex(keyCode: Int64, flags: CGEventFlags) -> Int? {
         let exact = CGEventFlags.maskControl.union(.maskCommand)
-        guard mods(flags) == exact, (18...20).contains(keyCode) else { return nil }
+        guard mods(flags) == exact, (18...21).contains(keyCode) else { return nil }
         return Int(keyCode - 18)
     }
 

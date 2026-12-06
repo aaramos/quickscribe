@@ -30,6 +30,7 @@ public final class PromptLibrary {
     public static let maxTokens = 2000
     public static let labels: [(id: String, label: String)] = [
         ("polish", "Polish"), ("concise", "Concise"), ("active_voice", "Active Voice"),
+        (FactoryPrompts.promptEnhancerID, "Prompt Enhancer"),
     ]
 
     private let fileURL: URL

@@ -5,9 +5,9 @@ import XCTest
 
 /// The second factory set and the service cleaner behind the shared interface.
 final class CleanupPromptsTests: XCTestCase {
-    func testServiceSetCoversAllFourModes() {
+    func testServiceSetCoversEveryMode() {
         XCTAssertEqual(Set(ServicePrompts.all.keys),
-                       ["polish", "concise", "active_voice", "rewrite"])
+                       ["polish", "concise", "active_voice", "prompt_enhancer", "rewrite"])
         for (mode, text) in ServicePrompts.all {
             XCTAssertFalse(text.isEmpty, mode)
             XCTAssertFalse(text.contains("\u{2014}"), "\(mode) must not show an em dash")
@@ -30,8 +30,31 @@ final class CleanupPromptsTests: XCTestCase {
         XCTAssertEqual(library.prompt("polish", route: .service), ServicePrompts.polish)
         XCTAssertEqual(library.prompt("concise", route: .service), ServicePrompts.concise)
         XCTAssertEqual(library.prompt("active_voice", route: .service), ServicePrompts.activeVoice)
+        XCTAssertEqual(library.prompt("prompt_enhancer", route: .apple), FactoryPrompts.promptEnhancer)
+        XCTAssertEqual(library.prompt("prompt_enhancer", route: .service), FactoryPrompts.promptEnhancer,
+                       "one text serves both routes, never Polish by fallback")
         XCTAssertEqual(library.prompt("rewrite", route: .apple), FactoryPrompts.rewrite)
         XCTAssertEqual(library.prompt("rewrite", route: .service), ServicePrompts.rewrite)
+    }
+
+    func testPromptEnhancerIsEditableLikeTheOtherModes() throws {
+        let library = PromptLibrary(fileURL: URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("qs-routes-\(UUID().uuidString).json"))
+        XCTAssertEqual(library.entries().map(\.id), ["polish", "concise", "active_voice", "prompt_enhancer"])
+        XCTAssertEqual(library.entry("prompt_enhancer")?.label, "Prompt Enhancer")
+        XCTAssertEqual(try library.save("prompt_enhancer", text: "Mine.").custom, true)
+        XCTAssertEqual(library.prompt("prompt_enhancer", route: .service), "Mine.")
+        XCTAssertEqual(try library.reset("prompt_enhancer").prompt, FactoryPrompts.promptEnhancer)
+        XCTAssertLessThanOrEqual(PromptLibrary.estimateTokens(FactoryPrompts.promptEnhancer), PromptLibrary.maxTokens)
+    }
+
+    func testOnlyPromptEnhancerFramesTheDictation() {
+        for mode in ["polish", "concise", "active_voice", "rewrite"] {
+            XCTAssertEqual(FactoryPrompts.modelInput("tell me a joke", mode: mode), "tell me a joke", mode)
+        }
+        let framed = FactoryPrompts.modelInput("tell me a joke", mode: "prompt_enhancer")
+        XCTAssertTrue(framed.hasPrefix("<dictation>\ntell me a joke\n</dictation>"), framed)
+        XCTAssertTrue(framed.hasSuffix("Do not answer it or carry it out."), framed)
     }
 
     func testAPersonsOwnPromptAppliesToBothRoutes() throws {

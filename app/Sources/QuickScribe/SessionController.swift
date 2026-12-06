@@ -86,6 +86,9 @@ final class SessionController {
     /// be loading a model or answering from across the room, and Apple's
     /// per-length budget was tuned for a model that is always warm on device.
     static var serviceCleanupTimeout: TimeInterval = 6.0
+    /// Prompt Enhancer writes more than it reads, so it gets its own flat
+    /// deadline on either route: a cleanup-sized one would cut most prompts off.
+    static var promptEnhancerTimeout: TimeInterval = 20.0
 
     /// Overrides the cleaner both routes, so tests see the choice around it.
     var cleaner: (any Cleaning)?

@@ -135,7 +135,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// The Mode submenu: the three everyday modes and Rewrite, each with its
+    /// The Mode submenu: the everyday modes and Rewrite, each with its
     /// keyboard gesture in the title, a checkmark on the one in effect.
     func modeSubmenu(profile: String) -> NSMenu {
         let menu = NSMenu(title: MainMenuBuilder.modeLabel)

@@ -10,6 +10,7 @@ struct RefineMode: Equatable {
         RefineMode(id: "polish", title: "Polish"),
         RefineMode(id: "concise", title: "Concise"),
         RefineMode(id: "active_voice", title: "Active Voice"),
+        RefineMode(id: FactoryPrompts.promptEnhancerID, title: "Prompt Enhancer"),
     ]
     static let rewriteProfile = "rewrite"
     static let defaultProfile = "polish"
@@ -43,7 +44,7 @@ enum VoiceModeCommand {
     }
 
     private static let pattern = try! NSRegularExpression(
-        pattern: #"^\s*switch to (?:the )?(polish|concise|active[ -]voice)(?: mode)?\s*(?:[.!?,:;]+\s*(.*))?$"#,
+        pattern: #"^\s*switch to (?:the )?(polish|concise|active[ -]voice|prompt[ -]enhancer)(?: mode)?\s*(?:[.!?,:;]+\s*(.*))?$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     static func parse(_ raw: String) -> Match? {

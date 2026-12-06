@@ -29,7 +29,7 @@ python3 -c "import json,runpy; json.dump(runpy.run_path('eval/corpus.py')['C'], 
 Then `generate_audio.sh <corpus.json> <dir>` speaks each dictation into WAV
 files, and two executables run the measurements. `cleanup-eval` takes
 `speech <corpus.json> <audio-dir>`, `clean <corpus.json> <variant>` (variants
-`rules`, `polish`, `concise`, `active_voice`, `rewrite`, and the `service_*`
+`rules`, `polish`, `concise`, `active_voice`, `prompt_enhancer`, `rewrite`, and the `service_*`
 forms, whose server the environment names: `QSE_BASE`, `QSE_MODEL`, and
 `QSE_KEY` or `QSE_KEYFILE`), `limits`, and `live <file.wav>`; it prints one
 JSON line per item, conventionally saved as `speech_*.jsonl` and

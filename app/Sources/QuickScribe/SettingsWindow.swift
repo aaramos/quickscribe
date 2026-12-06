@@ -136,7 +136,7 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     @objc private func testTapped() {
         testButton.isEnabled = false
         testOutput.string = "Running…"
-        let sample = TextCleanup.tidy(sampleInput.string)
+        let sample = FactoryPrompts.modelInput(TextCleanup.tidy(sampleInput.string), mode: modeID)
         let settings = endpointStore.load()
         let route = settings.cleanupUsesEndpoint ? CleanupRoute.service : CleanupRoute.apple
         // The test runs the same prompt the NEXT dictation would use: the

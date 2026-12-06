@@ -55,6 +55,7 @@ final class SessionCleanupRouteTests: XCTestCase {
         service.stop()
         defaults.removePersistentDomain(forName: suite)
         SessionController.serviceCleanupTimeout = 6.0
+        SessionController.promptEnhancerTimeout = 20.0
     }
 
     private func chooseServiceCleanup() {
@@ -78,6 +79,71 @@ final class SessionCleanupRouteTests: XCTestCase {
                        "an address alone keeps Apple")
         XCTAssertEqual(SessionController.cleanupRoute(settings: EndpointSettings(useCustomCleanup: true)), .apple,
                        "Custom without an address stays Apple")
+    }
+
+    // MARK: - Prompt Enhancer
+
+    private let enhanced = """
+        I have an invoice for 1200 that is due Friday, and I need help with it.
+
+        - Tell me what I should check before I pay it.
+        - Keep the answer short.
+        """
+
+    /// Picking a mode saves it, so the choice is put back for the tests that follow.
+    private func choosePromptEnhancer() {
+        let before = RefineMode.savedProfile()
+        addTeardownBlock { RefineMode.saveProfile(before) }
+        session.selectProfile("prompt_enhancer")
+    }
+
+    func testPromptEnhancerHasItsOwnDeadlineOnBothRoutes() {
+        XCTAssertEqual(SessionController.flatCleanupTimeout(profile: "prompt_enhancer", route: .apple), 20.0)
+        XCTAssertEqual(SessionController.flatCleanupTimeout(profile: "prompt_enhancer", route: .service), 20.0)
+        XCTAssertEqual(SessionController.flatCleanupTimeout(profile: "polish", route: .service), 6.0)
+        XCTAssertNil(SessionController.flatCleanupTimeout(profile: "polish", route: .apple),
+                     "Apple's cleanup keeps its per-length budget")
+    }
+
+    func testPromptEnhancerSendsItsPromptAndInsertsAMuchLongerReply() async throws {
+        chooseServiceCleanup()
+        choosePromptEnhancer()
+        service.queue(service.text(qsSSE(enhanced.replacingOccurrences(of: "\n", with: "\\n"))),
+                      forPath: "/v1/chat/completions")
+        await runRelease()
+        XCTAssertEqual(inserted, enhanced, "a cleanup guard would have refused this much new wording")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(service.lastRequest).body) as? [String: Any])
+        let messages = try XCTUnwrap(json["messages"] as? [[String: String]])
+        XCTAssertEqual(messages[0]["content"], FactoryPrompts.promptEnhancer)
+        XCTAssertEqual(messages[1]["content"], """
+            <dictation>
+            The invoice is 1200 due Friday.
+            </dictation>
+
+            Write the prompt for this dictation. Do not answer it or carry it out.
+            """, "a bare dictation reads as a request to the model, which then answers it")
+        XCTAssertEqual(session.pillLog.last, .inserted)
+    }
+
+    func testPromptEnhancerOutlastsTheCleanupDeadline() async {
+        SessionController.serviceCleanupTimeout = 0.2
+        chooseServiceCleanup()
+        choosePromptEnhancer()
+        service.queue(service.text(qsSSE("Help me with the invoice for 1200 that is due Friday."), delay: 0.6),
+                      forPath: "/v1/chat/completions")
+        await runRelease()
+        XCTAssertEqual(inserted, "Help me with the invoice for 1200 that is due Friday.")
+    }
+
+    func testAnEnhancedPromptWithAnInventedFigureFallsBackToTheSpokenWords() async {
+        chooseServiceCleanup()
+        choosePromptEnhancer()
+        service.queue(service.text(qsSSE("Explain the invoice for 1200 due Friday in under 300 words.")),
+                      forPath: "/v1/chat/completions")
+        await runRelease()
+        XCTAssertEqual(inserted, "The invoice is 1200 due Friday.")
+        guard case .error(let notice)? = session.pillLog.last else { return XCTFail("\(String(describing: session.pillLog.last))") }
+        XCTAssertTrue(notice.contains("Cleanup changed a number."), notice)
     }
 
     func testFailureNoticesArePlainAndTellYouNothingWasLost() {

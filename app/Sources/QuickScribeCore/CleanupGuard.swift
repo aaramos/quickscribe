@@ -37,6 +37,9 @@ public enum CleanupGuard {
     /// The model's output only reaches the document if it passes every rule.
     /// Returns nil when it passes, the broken rule's name otherwise.
     public static func refusal(output rawOutput: String, input rawInput: String, mode: String) -> Refusal? {
+        if mode == FactoryPrompts.promptEnhancerID {
+            return enhancedPromptRefusal(output: rawOutput, input: rawInput)
+        }
         guard digitsComeFromInput(output: rawOutput, input: rawInput) else { return .changedNumbers }
         guard !inventsCurrency(output: rawOutput, input: rawInput) else { return .addedMoney }
         guard !inventsTimeOfDay(output: rawOutput, input: rawInput) else { return .addedTimeOfDay }
@@ -57,6 +60,41 @@ public enum CleanupGuard {
         if !produced.isEmpty, Double(new.count) / Double(produced.count) > limits.maxNewWords { return .rewordedTooMuch }
         if addsASentence(output: output, known: known, limit: limits.maxNewInSentence) { return .addedASentence }
         return addsAName(output: output, known: known) ? .addedAName : nil
+    }
+
+    /// Prompt Enhancer is asked to add words (structure, a stated goal, what a good
+    /// answer looks like), so the rules above that count new words, growth and a
+    /// dropped question mark would refuse every good result. What is checked
+    /// instead: no invented figure or time of day, and the result is still about
+    /// what was said. A currency sign on a spoken amount is let through, since
+    /// "five thousand to put down" is rightly written "$5,000" for a model to read.
+    private static func enhancedPromptRefusal(output: String, input: String) -> Refusal? {
+        guard !words(output).isEmpty else { return .emptied }
+        // A numbered list is layout, not a claim: "1." at the start of a line is
+        // not a figure, and neither are the zeros in "6:00" for a spoken "six".
+        // Spelled-out numbers pass too, since "pick one" is ordinary prompt wording.
+        let unnumbered = output
+            .replacingOccurrences(of: #"(?m)^\s*\d+[.)]\s"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=\d),(?=\d)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=\d):00\b"#, with: "", options: .regularExpression)
+        let said = digitString(input)
+        let figures = unnumbered.components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }
+        guard figures.allSatisfy(said.contains) else { return .changedNumbers }
+        guard !inventsTimeOfDay(output: output, input: input) else { return .addedTimeOfDay }
+        return keepsTheSubject(output: output, input: input) ? nil : .rewordedTooMuch
+    }
+
+    /// A prompt restates what was asked, so most of the speaker's longer words
+    /// come back in it. A poem, a joke or an essay written in answer keeps few of
+    /// them. Words are matched on their first four letters, so "foxes" keeps
+    /// "fox-loving". Too short a dictation gives nothing to count.
+    private static func keepsTheSubject(output: String, input: String) -> Bool {
+        func stems(_ text: String) -> Set<String> {
+            Set(words(text).filter { $0.count >= 4 && isNotNumber($0) }.map { String($0.prefix(4)) })
+        }
+        let said = stems(input)
+        guard said.count >= 4 else { return true }
+        return Double(said.intersection(stems(output)).count) / Double(said.count) >= 0.4
     }
 
     public static func accepts(output rawOutput: String, input rawInput: String, mode: String) -> Bool {

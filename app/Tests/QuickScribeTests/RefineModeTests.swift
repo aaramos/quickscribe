@@ -10,6 +10,8 @@ final class VoiceModeCommandTests: XCTestCase {
         XCTAssertEqual(VoiceModeCommand.parse(" Switch to polish mode. "), .init(modeID: "polish", remainder: ""))
         XCTAssertEqual(VoiceModeCommand.parse("Switch to the Active Voice."), .init(modeID: "active_voice", remainder: ""))
         XCTAssertEqual(VoiceModeCommand.parse("switch to active-voice!"), .init(modeID: "active_voice", remainder: ""))
+        XCTAssertEqual(VoiceModeCommand.parse("Switch to prompt enhancer."), .init(modeID: "prompt_enhancer", remainder: ""))
+        XCTAssertEqual(VoiceModeCommand.parse("switch to the Prompt-Enhancer mode"), .init(modeID: "prompt_enhancer", remainder: ""))
     }
     func testWordsAfterTheCommandAreStillDictated() {
         XCTAssertEqual(VoiceModeCommand.parse("Switch to concise. The report is done."),
@@ -48,7 +50,9 @@ final class RefineModeTests: XCTestCase {
         XCTAssertEqual(HotkeyManager.modeIndex(keyCode: 18, flags: chord), 0)
         XCTAssertEqual(HotkeyManager.modeIndex(keyCode: 19, flags: chord), 1)
         XCTAssertEqual(HotkeyManager.modeIndex(keyCode: 20, flags: chord), 2)
-        XCTAssertNil(HotkeyManager.modeIndex(keyCode: 21, flags: chord))
+        XCTAssertEqual(HotkeyManager.modeIndex(keyCode: 21, flags: chord), 3)
+        XCTAssertEqual(RefineMode.all[3].id, "prompt_enhancer", "the fourth key picks Prompt Enhancer")
+        XCTAssertNil(HotkeyManager.modeIndex(keyCode: 23, flags: chord), "5 is not a mode key")
         XCTAssertNil(HotkeyManager.modeIndex(keyCode: 18, flags: .maskCommand))
         XCTAssertNil(HotkeyManager.modeIndex(keyCode: 18, flags: chord.union(.maskShift)))
     }
