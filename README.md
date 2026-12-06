@@ -17,13 +17,11 @@ route can point at your own OpenAI-compatible service instead (see below).
 ## Install
 
 1. Open `QuickScribe.dmg` and drag the app to Applications.
-2. Open it from Applications. macOS will block it the first time, because this free,
-   open-source app isn't signed with a paid Apple Developer ID: macOS can't check who made
-   it, so it asks you. Then go to System Settings: **Open Anyway** appears there only
-   after a launch attempt has actually been blocked, and it stays available for about an
-   hour after the attempt. Click it where it appears next to the message about
-   QuickScribe; if you don't see it where you are, search "Open Anyway" in System
-   Settings. This is a one-time step.
+2. Open it from Applications. macOS asks once whether to open an app downloaded from the
+   internet: click Open. From version 2.2 on, QuickScribe is signed with an Apple
+   Developer ID and notarised by Apple, so there is no Open Anyway step. (Version 2.1.1
+   and earlier were not: macOS blocks those the first time, and **Open Anyway** in System
+   Settings lets them through.)
 3. Grant Microphone and Accessibility when asked, then quit and reopen the app. If the
    menu bar says hotkeys are off but QuickScribe already looks switched on in System
    Settings, remove it with the minus button and add it again. A switch can look on
@@ -59,14 +57,21 @@ so you can update by hand: quit the app, drag the new disk image's app to Applic
 and reopen.
 
 A copy on version 2.0.2 or earlier can only tell you a new version is out. Install the
-next version by hand from its disk image, once; from then on updates are one click. A copy you built yourself from source, signed ad-hoc, also gets the release-page
+next version by hand from its disk image, once; from then on updates are one click.
+
+Version 2.2 changed the signature from a self-made certificate to an Apple Developer ID.
+A copy on 2.1.1 or earlier accepts only the old signature, so it cannot install 2.2 or
+later by itself: it opens the release page instead. Quit QuickScribe, download the disk
+image, drag the app to Applications to replace the old one, and reopen it, once. macOS
+sees a new signer, so it asks for Microphone and Accessibility again, and for your
+password if you saved an API key. From 2.2 on, updates are one click again. A copy you built yourself from source, signed ad-hoc, also gets the release-page
 link only, because there is no steady signature to check a download against.
 
 Coming from version 1.0, the old app is named QuickScribe Native, not
 QuickScribe: after installing this version, quit QuickScribe Native and drag it to the
 Trash, or you will have both apps. After an update macOS may ask for Microphone and Accessibility again; switch
 them back on if the hotkeys go quiet. If a switch already looks on but the hotkeys are
-dead, remove QuickScribe from that list with the minus button and add it again. Your settings and edited prompts survive the update. Releases carry one steady self-made signature, so an update is the same app to macOS; coming from v1.0, which had a throwaway signature, means granting permissions again once, whatever the signature. If you saved an API key,
+dead, remove QuickScribe from that list with the minus button and add it again. Your settings and edited prompts survive the update. From 2.2 on, releases are signed with one Apple Developer ID, so an update is the same app to macOS; coming from v1.0, which had a throwaway signature, means granting permissions again once, whatever the signature. If you saved an API key,
 macOS may ask for your password after an update so QuickScribe can read it: choose
 Always Allow.
 
@@ -134,13 +139,20 @@ The app lands in `app/build/QuickScribe.app`. To rename it, change `AppInfo.swif
 The installer disk image is built by `app/make_installer.sh`. Both sign ad-hoc by
 default, so anyone can build from source with no certificate and nothing to set up.
 
-Releases share one steady self-made signature. `app/make_signing_identity.sh` creates a
-"QuickScribe Release" certificate in the login keychain once, free, with no Apple
-account; `CODESIGN_IDENTITY="QuickScribe Release" ./make_installer.sh` then builds with
-it. macOS recognizes updates from that identity as the same app, which is what lets
-permissions survive an update, and the in-app installer accepts only a download signed
-by it. It does not remove the first-open block, which only Apple's paid program can,
-and it changes no system trust settings.
+Releases are signed with an Apple Developer ID and notarised by Apple, which is what
+lets a download open without the first-open block. That needs a paid Apple Developer
+membership: `app/make_release.sh` signs with the "Developer ID Application" certificate
+in the keychain, with the hardened runtime, sends the app and the disk image to Apple,
+and staples Apple's answer to both. macOS recognizes updates from the same developer
+team as the same app, which is what lets permissions survive an update, and the in-app
+installer accepts only a download signed by that team.
+
+Without the membership, a fork can still share one steady signature across its own
+releases: `app/make_signing_identity.sh` creates a self-made "QuickScribe Release"
+certificate in the login keychain once, free, with no Apple account, and
+`CODESIGN_IDENTITY="QuickScribe Release" ./make_release.sh` builds with it. That keeps
+updates and permissions working, but it does not remove the first-open block, and it
+changes no system trust settings. Releases up to 2.1.1 were made this way.
 
 `app/make_release.sh` builds and checks everything a release publishes (the disk image
 and the `QuickScribe.zip` the in-app installer uses) and publishes nothing;

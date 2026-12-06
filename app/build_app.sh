@@ -100,8 +100,22 @@ cat > "$ENT_FILE" <<ENT
 </plist>
 ENT
 
-echo "==> codesign (${CODESIGN_IDENTITY:-ad-hoc})"
-codesign --force --entitlements "$ENT_FILE" \
+# A Developer ID build is one Apple will notarise, and Apple notarises only an app
+# signed with the hardened runtime and a timestamp from Apple's server (which needs the
+# network). Every other build stays as it was. HARDENED_RUNTIME=1 forces both on with
+# any certificate, to try the app under the hardened runtime before a release.
+SIGN_OPTS=()
+case "$CODESIGN_IDENTITY" in
+    "Developer ID Application"*) HARDENED_RUNTIME=1 ;;
+esac
+if [[ "${HARDENED_RUNTIME:-0}" == 1 ]]; then
+    [[ -n "$CODESIGN_IDENTITY" && "$CODESIGN_IDENTITY" != "-" ]] \
+        || { echo "FATAL: the hardened runtime build needs a signing certificate, not ad-hoc" >&2; exit 1; }
+    SIGN_OPTS=(--options runtime --timestamp)
+fi
+
+echo "==> codesign (${CODESIGN_IDENTITY:-ad-hoc}${SIGN_OPTS[*]:+, hardened runtime, timestamped})"
+codesign --force --entitlements "$ENT_FILE" ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} \
     -s "${CODESIGN_IDENTITY:-"-"}" "$APP"
 rm -f "$ENT_FILE"
 

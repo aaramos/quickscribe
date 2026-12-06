@@ -10,6 +10,9 @@
 # - The certificate says only "QuickScribe Release". No name, no email, no
 #   machine. It is self-made, so it removes nothing of the first-open block;
 #   only Apple's paid program does that. It costs nothing.
+# - QuickScribe's own releases moved to an Apple Developer ID at 2.2 (see
+#   RELEASING.md). This certificate signed the releases up to 2.1.1, is what
+#   rehearse_update.sh signs with, and is the free way for a fork.
 # - Trust settings stay untouched: signing is work the key does, not a
 #   judgment macOS is asked to make. Nothing here changes system trust.
 #
@@ -89,5 +92,5 @@ else
 fi
 
 echo "==> \"$NAME\" is in $KEYCHAIN, valid to $(/usr/bin/openssl x509 -in "$WORK/cert.pem" -noout -enddate | cut -d= -f2)"
-echo "    build releases with:  CODESIGN_IDENTITY=\"$NAME\" ./make_installer.sh"
+echo "    build releases with:  CODESIGN_IDENTITY=\"$NAME\" ./make_release.sh"
 echo "    (an ordinary ./build_app.sh stays ad-hoc, for anyone building from source)"

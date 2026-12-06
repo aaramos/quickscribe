@@ -3,12 +3,38 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-./build_app.sh
+# make_release.sh builds the app itself, has Apple notarise it, and only then asks for
+# the disk image: SKIP_BUILD=1 packs the app already in build/ instead of rebuilding it.
+if [[ "${SKIP_BUILD:-0}" == 1 ]]; then
+    echo "==> packing the app already in build/"
+else
+    ./build_app.sh
+fi
 
 APP_NAME=$(sed -n 's/.*static let displayName = "\(.*\)"/\1/p' Sources/QuickScribe/AppInfo.swift)
 SIGN_NOTE=$(codesign -dvv "build/${APP_NAME}.app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
 echo "==> installer will carry: ${SIGN_NOTE:-an ad-hoc signature}"
 DMG="build/${APP_NAME// /-}.dmg"
+
+# What the Read Me says about the first open and about updates depends on the
+# signature: a Developer ID build that Apple has notarised opens like any other
+# download, and anything else is blocked once.
+case "$SIGN_NOTE" in
+    "Developer ID Application"*)
+        FIRST_OPEN="2. Open it from Applications. macOS asks once whether to open an app downloaded from the
+   internet: click Open."
+        SIGNATURE_LINE="Releases are signed with one Apple Developer ID," ;;
+    *)
+        FIRST_OPEN="2. Open it from Applications. macOS will block it the first time: this app is free and
+   open source, and it is not signed with a paid Apple Developer ID, so macOS cannot
+   check who made it. That block is macOS doing its job. Then open System Settings:
+   \"Open Anyway\" appears there only after a launch attempt has actually been blocked, and
+   it stays available for about an hour after the attempt. Click it where it appears next
+   to the message about ${APP_NAME}. If you cannot see it where you are, search
+   \"Open Anyway\" in System Settings. It is a one-time step."
+        SIGNATURE_LINE="Releases share one steady self-made signature," ;;
+esac
+
 STAGE=$(mktemp -d)
 trap 'rm -rf "${STAGE:?}"' EXIT
 
@@ -23,13 +49,7 @@ What it needs, before you start:
   with only the basic tidy-up.
 
 1. Drag ${APP_NAME} to Applications.
-2. Open it from Applications. macOS will block it the first time: this app is free and
-   open source, and it is not signed with a paid Apple Developer ID, so macOS cannot
-   check who made it. That block is macOS doing its job. Then open System Settings:
-   "Open Anyway" appears there only after a launch attempt has actually been blocked, and
-   it stays available for about an hour after the attempt. Click it where it appears next
-   to the message about ${APP_NAME}. If you cannot see it where you are, search
-   "Open Anyway" in System Settings. It is a one-time step.
+${FIRST_OPEN}
 3. Grant Microphone and Accessibility when asked. On macOS 27, Accessibility lives
    under System Settings > Device Control and Data Access. Then quit and reopen the app.
     If the menu bar says hotkeys are off but ${APP_NAME} already looks switched on there,
@@ -47,7 +67,7 @@ it. Nothing downloads until you click. If anything goes wrong the app is left as
 and the release page opens: then quit the app, download the new disk image, drag the app
 to Applications to replace the old one, and reopen. Coming from version 1.0, the old app is named QuickScribe Native,
 not ${APP_NAME}: after installing this version, quit QuickScribe Native and drag it to
-the Trash, or you will have both apps. Releases share one steady self-made signature,
+the Trash, or you will have both apps. ${SIGNATURE_LINE}
 so an update is the same app to macOS. macOS may still ask for Microphone and Accessibility after an update:
 switch them back on if the hotkeys stop working. If a switch already looks on but the
 hotkeys are dead, remove ${APP_NAME} from that list with the minus button and add it

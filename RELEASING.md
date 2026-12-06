@@ -15,30 +15,75 @@ without the zip is still announced, and installed by hand from its page.
 ## Why the signature matters
 
 The in-app installer accepts a download only if the new app meets the running app's own
-designated requirement:
+designated requirement. From 2.2 on, signed with an Apple Developer ID, that is:
 
 ```
-identifier "local.quickscribe.native" and certificate leaf = H"<the QuickScribe Release certificate>"
+identifier "local.quickscribe.native" and anchor apple generic and ... and certificate leaf[subject.OU] = "<the Apple developer team id>"
 ```
 
 That is the same rule macOS uses to treat an update as the same app for Microphone,
 Accessibility and the keychain. So:
 
-- Every release must be signed with the **QuickScribe Release** certificate in the
-  release Mac's login keychain (made once by `app/make_signing_identity.sh`).
-  `make_release.sh` refuses an ad-hoc build.
-- Never change the bundle id or the certificate. A release signed with anything else is
+- Every release must be signed with the **Developer ID Application** certificate of the
+  same Apple developer team. `make_release.sh` picks it from the keychain, and refuses
+  an ad-hoc build.
+- Never change the bundle id or the team. A release signed with anything else is
   refused by every installed copy, which then sends people to the release page to update
-  by hand. If the certificate is ever lost, the next release has to be a hand install for
-  everyone.
-- The certificate's private key stays in the keychain. Back it up somewhere safe, offline.
+  by hand.
+- The rule names the team, not one certificate: a renewed Developer ID certificate from
+  the same team still passes, so renewing it breaks nothing.
+- The certificate's private key stays in the keychain. Back it up somewhere safe, offline
+  (Keychain Access > My Certificates > export as .p12).
 
 The SHA-256 digest that GitHub records for each uploaded file is checked too, but only as
 a check on the transfer: the signature is what makes a download trusted.
 
-The app is not notarised (that needs Apple's paid program). Updates installed by the app
-are not quarantined, so they open without the Open Anyway step. A first install from the
-disk image still needs it once.
+The app and the disk image are notarised by Apple and stapled, so a first install opens
+with the ordinary "downloaded from the internet" question and no Open Anyway step, even
+on a Mac that is offline. Notarising needs the hardened runtime, which `build_app.sh`
+turns on for a Developer ID build; the three entitlements it signs with (microphone,
+Apple events, outgoing network) are what the app needs under it.
+
+### Releases up to 2.1.1, and the change at 2.2
+
+Releases up to 2.1.1 were signed with a self-made certificate, **QuickScribe Release**
+(made by `app/make_signing_identity.sh`), and their rule names that one certificate:
+
+```
+identifier "local.quickscribe.native" and certificate leaf = H"<the QuickScribe Release certificate>"
+```
+
+A copy on 2.1.1 or earlier therefore refuses a Developer ID release and sends its user to
+the release page. The first Developer ID release is a hand install for everyone, once,
+and macOS asks them for Microphone and Accessibility again because the signer changed.
+Say so at the top of that release's notes. Nothing can avoid this: an old copy trusts
+only the old certificate. Keep the old certificate in the keychain anyway; it is still
+what `rehearse_update.sh` signs with by default, and
+`CODESIGN_IDENTITY="QuickScribe Release" ./make_release.sh` still builds the old way,
+without notarising.
+
+## Once per Mac
+
+A release Mac needs two things in its login keychain. Both need a paid Apple Developer
+membership.
+
+1. The **Developer ID Application** certificate. In Xcode: Settings > Accounts > your
+   Apple ID > Manage Certificates > **+** > Developer ID Application. Only the
+   membership's Account Holder can make one. Check it is there:
+
+   ```bash
+   security find-identity -v -p codesigning | grep "Developer ID Application"
+   ```
+
+2. A login for Apple's notary service, saved under the name `quickscribe-notary`. Make an
+   app-specific password at account.apple.com (Sign-In and Security), then run this and
+   paste the password when asked. It goes into the keychain and nowhere else:
+
+   ```bash
+   xcrun notarytool store-credentials quickscribe-notary --apple-id <your Apple ID> --team-id <your team id>
+   ```
+
+   Another profile name works too: pass it as `NOTARY_PROFILE=<name> ./make_release.sh`.
 
 ## Steps
 
@@ -71,9 +116,14 @@ disk image still needs it once.
    cd app && ./make_release.sh
    ```
 
-   It builds `build/QuickScribe.dmg` and `build/QuickScribe.zip`, unpacks the zip the way
-   the installer will, checks the signature against the designated requirement and the
-   version against `AppInfo.swift`, and prints the publish commands.
+   It checks the notary login, builds and signs the app, has Apple notarise it and
+   staples the answer, builds `build/QuickScribe.dmg` from that app, signs, notarises and
+   staples the disk image, asks Gatekeeper for its verdict on both, then makes
+   `build/QuickScribe.zip`, unpacks it the way the installer will, checks the signature
+   against the designated requirement and the version against `AppInfo.swift`, and
+   prints the publish commands. It needs the network, and Apple usually answers each of
+   the two submissions within a few minutes. If Apple turns one down, the script stops
+   and prints the command that shows Apple's reasons.
 
 5. Write the release notes in `release-notes/<version>.md`, with the two SHA-256 lines
    from step 4. Do not rebuild after that: a rebuild changes the hashes.
