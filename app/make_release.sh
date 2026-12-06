@@ -54,7 +54,7 @@ notarize() {
     local out
     out=$(xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1) || { echo "$out" >&2; exit 1; }
     echo "$out" | sed -nE 's/^ *(id|status): /    \1: /p' | tail -2
-    echo "$out" | grep -q 'status: Accepted' || {
+    [[ "$out" == *"status: Accepted"* ]] || {
         echo "FATAL: Apple did not notarise $1. For the reasons:" >&2
         echo "       xcrun notarytool log <id above> --keychain-profile \"$NOTARY_PROFILE\"" >&2
         exit 1; }
@@ -80,7 +80,10 @@ case "$DR" in
 esac
 echo "    $DR"
 if [[ "$NOTARIZE" == 1 ]]; then
-    codesign -dvv "$APP" 2>&1 | grep -q 'flags=.*runtime' \
+    # Read into a variable first: under pipefail, "codesign | grep -q" fails when grep
+    # leaves early and codesign is cut off mid-write.
+    SIGNED=$(codesign -dvv "$APP" 2>&1)
+    [[ "$SIGNED" == *"flags="*"runtime"* ]] \
         || { echo "FATAL: a Developer ID build must use the hardened runtime" >&2; exit 1; }
 fi
 

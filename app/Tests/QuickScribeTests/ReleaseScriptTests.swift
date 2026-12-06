@@ -49,7 +49,7 @@ final class ReleaseScriptTests: XCTestCase {
     func testAppleSVerdictIsReadNotAssumed() throws {
         let text = try script("make_release.sh")
         XCTAssertTrue(text.contains("notarytool submit \"$1\" --keychain-profile \"$NOTARY_PROFILE\" --wait"))
-        XCTAssertTrue(text.contains("grep -q 'status: Accepted'"),
+        XCTAssertTrue(text.contains("[[ \"$out\" == *\"status: Accepted\"* ]] ||"),
                       "notarytool can exit 0 for a refused submission: the status line decides")
     }
 
