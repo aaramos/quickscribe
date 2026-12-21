@@ -70,6 +70,12 @@ final class AskController: ObservableObject {
     }
 
     var currentLocationSummary: String {
+        guard settings.shareTimeAndLocation else {
+            return "Location sharing is off: nothing is looked up or sent"
+        }
+        guard settings.enabled else {
+            return "Ask mode is off: nothing is looked up or sent"
+        }
         let override = settings.customLocation.trimmingCharacters(in: .whitespacesAndNewlines)
         if !override.isEmpty {
             return "Using override: \(override)"

@@ -341,6 +341,20 @@ final class MCPClientTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testLocationSummarySaysWhenNothingIsShared() {
+        let provider = StaticAskContextProvider(location: nil, statusSummary: "Using approximate location")
+        for (enabled, share, expected) in [
+            (true, false, "Location sharing is off: nothing is looked up or sent"),
+            (false, true, "Ask mode is off: nothing is looked up or sent"),
+            (true, true, "Using approximate location"),
+        ] {
+            let store = AskSettingsStore(defaults: defaults, secrets: secrets)
+            store.save(AskSettings(enabled: enabled, shareTimeAndLocation: share))
+            XCTAssertEqual(AskController(store: store, contextProvider: provider).currentLocationSummary, expected)
+        }
+    }
+
     func testRouterKeepsSameNamedToolsApart() throws {
         func tool(_ name: String, _ s: MCPServerProfile) -> MCPToolDefinition {
             MCPToolDefinition(serverID: s.id, serverName: s.name, name: name, description: "")
