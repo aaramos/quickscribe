@@ -55,9 +55,12 @@ final class AskController: ObservableObject {
         self.model = AskConversationState(activeThinking: loaded.effectiveThinking)
     }
 
+    /// Location is looked up only for someone who turned on both Ask and sharing.
+    private var mayLookUpLocation: Bool { settings.enabled && settings.shareTimeAndLocation }
+
     /// Pre-warms approximate/Mac location so the first Ask turn has zero wait.
     func warmContext() {
-        guard settings.shareTimeAndLocation else { return }
+        guard mayLookUpLocation else { return }
         let override = settings.customLocation
         Task { [weak self] in
             guard let self else { return }
@@ -81,7 +84,7 @@ final class AskController: ObservableObject {
         contextProvider.requestMacLocationPermission()
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard let self else { return }
+            guard let self, self.mayLookUpLocation else { return }
             _ = await self.contextProvider.resolveLocation(customOverride: self.settings.customLocation)
             self.objectWillChange.send()
         }
@@ -425,15 +428,14 @@ final class AskController: ObservableObject {
 
             // Collect built-in Time/Location tools and enabled MCP tools (best effort: never break plain Ask if an MCP server is down).
             var activeTools: [MCPToolDefinition] = AskLocalContextFormatter.builtInTools(shareTimeAndLocation: shareTimeAndLocation)
-            var toolServerMap: [String: MCPServerProfile] = [:]
+            var toolRouter = MCPToolRouter()
             if useMCP && !enabledMCPServers.isEmpty {
                 var warnings: [String] = []
                 for mcpServer in enabledMCPServers {
                     guard self.requestGeneration == gen, !Task.isCancelled else { return }
                     if let cached = self.cachedMCPTools[mcpServer.id] {
                         for tool in cached {
-                            activeTools.append(tool)
-                            toolServerMap[tool.name] = mcpServer
+                            activeTools.append(toolRouter.add(tool, server: mcpServer))
                         }
                     } else {
                         let token = self.store.mcpToken(for: mcpServer.id)
@@ -442,8 +444,7 @@ final class AskController: ObservableObject {
                             guard self.requestGeneration == gen, !Task.isCancelled else { return }
                             self.cachedMCPTools[mcpServer.id] = discovered
                             for tool in discovered {
-                                activeTools.append(tool)
-                                toolServerMap[tool.name] = mcpServer
+                                activeTools.append(toolRouter.add(tool, server: mcpServer))
                             }
                         } catch let err as MCPError {
                             warnings.append("\(mcpServer.name): \(err.message)")
@@ -589,8 +590,10 @@ final class AskController: ObservableObject {
                     messages.append(AskChatMessage(role: .assistant, text: result.content, toolCalls: result.toolCalls))
                     for call in result.toolCalls {
                         guard self.requestGeneration == gen, !Task.isCancelled else { return }
-                        let label = Self.toolActivityLabel(name: call.name, argumentsJSON: call.argumentsJSON)
-                        let activity = AskToolActivity(toolName: call.name, displayLabel: label, isRunning: true, isError: false)
+                        let route = toolRouter.route(for: call.name)
+                        let shownName = route?.toolName ?? call.name
+                        let label = Self.toolActivityLabel(name: shownName, argumentsJSON: call.argumentsJSON)
+                        let activity = AskToolActivity(toolName: shownName, displayLabel: label, isRunning: true, isError: false)
                         self.model.beginToolActivity(activity)
                         self.notifyState()
 
@@ -622,7 +625,7 @@ final class AskController: ObservableObject {
                             continue
                         }
 
-                        guard let targetServer = toolServerMap[call.name] else {
+                        guard let route else {
                             self.model.finishToolActivity(id: activity.id, isError: true)
                             messages.append(AskChatMessage(
                                 role: .tool,
@@ -633,12 +636,12 @@ final class AskController: ObservableObject {
                             continue
                         }
 
-                        let token = self.store.mcpToken(for: targetServer.id)
+                        let token = self.store.mcpToken(for: route.server.id)
                         do {
                             let callResult = try await self.mcpClient.callTool(
-                                profile: targetServer,
+                                profile: route.server,
                                 apiKey: token,
-                                name: call.name,
+                                name: route.toolName,
                                 argumentsJSON: call.argumentsJSON,
                                 timeout: 45
                             )

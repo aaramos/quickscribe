@@ -52,7 +52,7 @@ QuickScribe 2.3 adds an opt-in **Ask Mode** (off by default) for talking directl
 - **Adaptive Light & Dark Mode:** Follows your Mac's current appearance live.
 - **Minimalist Thinking trace:** Shows a quiet live preview while the model reasons, then folds cleanly into a single expandable summary row once the answer begins.
 - **Multiple AI servers & Tailscale:** Switch manually between named servers (this Mac, Tailscale `100.64.x.x` / `*.ts.net`, or HTTPS cloud endpoints) without ever silently falling back to the cloud. All API keys stay in macOS Keychain.
-- **MCP tools & Time/Location:** Connect Streamable HTTP MCP tool servers (such as Web Search or Weather) and optionally share current time and location for local questions.
+- **MCP tools & Time/Location:** Connect Streamable HTTP MCP tool servers (such as Web Search or Weather) and optionally share current time and city for local questions. Both are off until you turn them on.
 - **Response telemetry:** Shows a compact speed, token, and timing summary beneath each completed answer (with hover breakdown).
 - **Files & vision:** Attach or drag in images and text files; vision-capable models are detected automatically.
 
@@ -111,6 +111,11 @@ release API ("is there a newer version?") at launch and once a day, carrying not
 the app name and version. No words, no audio. Like any web request, it lets GitHub see
 your network address. When you choose Install, the app also downloads that release's
 `QuickScribe.zip` from GitHub, with the same name-and-version header.
+
+If you turn on Ask Mode and **Share current time and location**, your local time and city
+(never coordinates) go to the active AI server with each question. Unless you type a
+location or allow Mac Location, the app asks `ipwho.is` for the city, at launch and as
+needed while you use Ask, and that service sees your network address.
 
 Don't run it alongside the original QuickScribe. Both use the same hotkey, so this one
 refuses to record and says why.

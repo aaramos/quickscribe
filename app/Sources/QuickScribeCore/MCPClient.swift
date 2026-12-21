@@ -24,7 +24,7 @@ public struct MCPServerProfile: Identifiable, Codable, Equatable, Sendable {
             id: defaultWebRouterID,
             name: "Web Router",
             address: defaultWebRouterLocalURL,
-            enabled: true
+            enabled: false   // any local program can claim the port, so the person turns it on
         )
     }
 
@@ -37,7 +37,7 @@ public struct MCPServerProfile: Identifiable, Codable, Equatable, Sendable {
             id: defaultWeatherMCPID,
             name: "Weather",
             address: defaultWeatherMCPLocalURL,
-            enabled: true
+            enabled: false   // any local program can claim the port, so the person turns it on
         )
     }
 
@@ -114,6 +114,46 @@ public struct MCPToolDefinition: Equatable, Sendable {
                 "parameters": schemaObj,
             ],
         ]
+    }
+}
+
+/// Gives every MCP tool a name of its own, "<server>__<tool>", for one Ask turn.
+/// Two servers can then offer the same tool, or one can copy a built-in name, and
+/// neither takes the other's calls.
+public struct MCPToolRouter: Sendable {
+    public struct Route: Equatable, Sendable {
+        public let server: MCPServerProfile
+        /// The name the server itself knows the tool by.
+        public let toolName: String
+    }
+
+    private var routes: [String: Route] = [:]
+
+    public init() {}
+
+    /// Registers a tool and returns the definition to show the model.
+    public mutating func add(_ tool: MCPToolDefinition, server: MCPServerProfile) -> MCPToolDefinition {
+        // OpenAI-compatible servers accept only [A-Za-z0-9_-], 64 characters at most.
+        let base = Self.safe(server.name, limit: 20) + "__" + Self.safe(tool.name, limit: 38)
+        var name = base
+        var n = 2
+        while routes[name] != nil {
+            name = "\(base)_\(n)"
+            n += 1
+        }
+        routes[name] = Route(server: server, toolName: tool.name)
+        return MCPToolDefinition(serverID: tool.serverID, serverName: tool.serverName, name: name,
+                                 description: tool.description, inputSchemaJSON: tool.inputSchemaJSON)
+    }
+
+    public func route(for name: String) -> Route? { routes[name] }
+
+    private static func safe(_ text: String, limit: Int) -> String {
+        let mapped = text.unicodeScalars.map { s -> Character in
+            s.isASCII && (s.properties.isAlphabetic || s.properties.numericType != nil || s == "-" || s == "_")
+                ? Character(s) : "_"
+        }
+        return mapped.isEmpty ? "mcp" : String(mapped.prefix(limit))
     }
 }
 

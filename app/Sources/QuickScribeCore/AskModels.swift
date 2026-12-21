@@ -242,6 +242,10 @@ public struct AskSettings: Codable, Equatable, Sendable {
     public var shareTimeAndLocation: Bool
     public var customLocation: String
     public var didSeedDefaultWeatherMCP: Bool
+    /// Which privacy defaults these settings were saved under. 2.3.0 saved none (0).
+    public var privacyDefaultsVersion: Int
+
+    public static let currentPrivacyDefaultsVersion = 1
 
     public init(
         enabled: Bool = false,
@@ -259,9 +263,10 @@ public struct AskSettings: Codable, Equatable, Sendable {
         firstTokenTimeoutSeconds: Double = 20,
         mcpServers: [MCPServerProfile] = [MCPServerProfile.defaultWebRouter, MCPServerProfile.defaultWeatherMCP],
         mcpToolsEnabled: Bool = true,
-        shareTimeAndLocation: Bool = true,
+        shareTimeAndLocation: Bool = false,
         customLocation: String = "",
-        didSeedDefaultWeatherMCP: Bool = true
+        didSeedDefaultWeatherMCP: Bool = true,
+        privacyDefaultsVersion: Int = AskSettings.currentPrivacyDefaultsVersion
     ) {
         self.enabled = enabled
         self.quickChord = quickChord
@@ -281,6 +286,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         self.shareTimeAndLocation = shareTimeAndLocation
         self.customLocation = customLocation
         self.didSeedDefaultWeatherMCP = didSeedDefaultWeatherMCP
+        self.privacyDefaultsVersion = privacyDefaultsVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -288,6 +294,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         case defaultThinking, quickPolishPrompt, reviewExpandPrompt, answerSystemPrompt
         case pillCorner, polishTimeoutSeconds, firstTokenTimeoutSeconds
         case mcpServers, mcpToolsEnabled, shareTimeAndLocation, customLocation, didSeedDefaultWeatherMCP
+        case privacyDefaultsVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -307,9 +314,10 @@ public struct AskSettings: Codable, Equatable, Sendable {
         firstTokenTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .firstTokenTimeoutSeconds) ?? 20
         mcpServers = try c.decodeIfPresent([MCPServerProfile].self, forKey: .mcpServers) ?? [MCPServerProfile.defaultWebRouter]
         mcpToolsEnabled = try c.decodeIfPresent(Bool.self, forKey: .mcpToolsEnabled) ?? true
-        shareTimeAndLocation = try c.decodeIfPresent(Bool.self, forKey: .shareTimeAndLocation) ?? true
+        shareTimeAndLocation = try c.decodeIfPresent(Bool.self, forKey: .shareTimeAndLocation) ?? false
         customLocation = try c.decodeIfPresent(String.self, forKey: .customLocation) ?? ""
         didSeedDefaultWeatherMCP = try c.decodeIfPresent(Bool.self, forKey: .didSeedDefaultWeatherMCP) ?? false
+        privacyDefaultsVersion = try c.decodeIfPresent(Int.self, forKey: .privacyDefaultsVersion) ?? 0
     }
 
     public var activeServer: AskServerProfile? {
@@ -415,6 +423,19 @@ public final class AskSettingsStore: @unchecked Sendable {
                 decoded.mcpServers.append(MCPServerProfile.defaultWeatherMCP)
             }
             decoded.didSeedDefaultWeatherMCP = true
+            save(decoded)
+        }
+        // 2.3.0 turned these on without asking and saved them like choices, so the two
+        // cannot be told apart. Turn them off once; whatever is chosen after this stays.
+        if decoded.privacyDefaultsVersion < AskSettings.currentPrivacyDefaultsVersion {
+            decoded.shareTimeAndLocation = false
+            let builtIn = [MCPServerProfile.defaultWebRouter, MCPServerProfile.defaultWeatherMCP]
+            for i in decoded.mcpServers.indices where builtIn.contains(where: {
+                $0.id == decoded.mcpServers[i].id && $0.normalizedURL == decoded.mcpServers[i].normalizedURL
+            }) {
+                decoded.mcpServers[i].enabled = false
+            }
+            decoded.privacyDefaultsVersion = AskSettings.currentPrivacyDefaultsVersion
             save(decoded)
         }
         return decoded

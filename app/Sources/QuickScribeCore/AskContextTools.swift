@@ -1,12 +1,12 @@
 import Foundation
 
 /// Resolved user location attached to Ask context and returned by `get_my_location`.
+/// City level on purpose: it goes to whichever AI server is active, so it never
+/// holds coordinates.
 public struct AskLocationInfo: Equatable, Sendable {
     public let city: String
     public let region: String
     public let country: String
-    public let latitude: Double?
-    public let longitude: Double?
     public let timezoneID: String?
     public let source: String
 
@@ -14,16 +14,12 @@ public struct AskLocationInfo: Equatable, Sendable {
         city: String,
         region: String = "",
         country: String = "",
-        latitude: Double? = nil,
-        longitude: Double? = nil,
         timezoneID: String? = nil,
         source: String
     ) {
         self.city = city
         self.region = region
         self.country = country
-        self.latitude = latitude
-        self.longitude = longitude
         self.timezoneID = timezoneID
         self.source = source
     }
@@ -36,11 +32,7 @@ public struct AskLocationInfo: Equatable, Sendable {
     }
 
     public var promptDescription: String {
-        var text = displayName.isEmpty ? "Unknown location" : displayName
-        if let latitude, let longitude {
-            text += String(format: " (lat %.4f, lon %.4f)", latitude, longitude)
-        }
-        return text
+        displayName.isEmpty ? "Unknown location" : displayName
     }
 }
 
@@ -70,7 +62,7 @@ public enum AskLocalContextFormatter {
             "Current user context:",
             "- Local time: \(currentTimeSummary(date: date, timeZone: timeZone))",
         ]
-        if let location, !location.displayName.isEmpty || (location.latitude != nil && location.longitude != nil) {
+        if let location, !location.displayName.isEmpty {
             lines.append("- User location: \(location.promptDescription) [source: \(location.source)]")
         }
         return lines.joined(separator: "\n")
@@ -102,7 +94,7 @@ public enum AskLocalContextFormatter {
                 serverID: localServerID,
                 serverName: "This Mac",
                 name: locationToolName,
-                description: "Get the user's current city/region, coordinates, and timezone so weather and local questions can use it.",
+                description: "Get the user's current city/region and timezone so weather and local questions can use it.",
                 inputSchemaJSON: locationSchema
             ),
         ]

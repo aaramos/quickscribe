@@ -196,6 +196,11 @@ private struct AskSettingsView: View {
                 }
             ))
 
+            Text("Off by default. When on, your local time and city go to the active AI server with each question. Unless you type a location or allow Mac Location, the city comes from ipwho.is, which sees your network address.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(spacing: 10) {
                 Text("Location override")
                     .font(.system(size: 12.5))

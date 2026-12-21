@@ -42,6 +42,8 @@ final class LiveAskContextProvider: NSObject, AskContextProviding, CLLocationMan
     private var cached: AskLocationInfo?
     private var cachedAt: Date?
     private let cacheTTL: TimeInterval = 30 * 60
+    /// Ephemeral: the answer says where the person is, so it never touches the disk.
+    private let ipSession = URLSession(configuration: .ephemeral)
     private var manager: CLLocationManager?
     private var pendingFix: CheckedContinuation<CLLocation?, Never>?
 
@@ -95,7 +97,7 @@ final class LiveAskContextProvider: NSObject, AskContextProviding, CLLocationMan
         case .denied, .restricted:
             return "Mac Location Services off (using approximate location)"
         case .notDetermined:
-            return "Using approximate location (allow Mac Location for exact coordinates)"
+            return "Using approximate location (allow Mac Location for a more accurate city)"
         @unknown default:
             return "Using approximate location"
         }
@@ -171,8 +173,6 @@ final class LiveAskContextProvider: NSObject, AskContextProviding, CLLocationMan
                 city: placemark.locality ?? placemark.subAdministrativeArea ?? "",
                 region: placemark.administrativeArea ?? "",
                 country: placemark.country ?? "",
-                latitude: coord.coordinate.latitude,
-                longitude: coord.coordinate.longitude,
                 timezoneID: placemark.timeZone?.identifier ?? TimeZone.current.identifier,
                 source: "Mac Location Services"
             )
@@ -182,8 +182,6 @@ final class LiveAskContextProvider: NSObject, AskContextProviding, CLLocationMan
                 city: ip.city,
                 region: ip.region,
                 country: ip.country,
-                latitude: coord.coordinate.latitude,
-                longitude: coord.coordinate.longitude,
                 timezoneID: TimeZone.current.identifier,
                 source: "Mac Location Services"
             )
@@ -192,20 +190,18 @@ final class LiveAskContextProvider: NSObject, AskContextProviding, CLLocationMan
             city: "",
             region: "",
             country: "",
-            latitude: coord.coordinate.latitude,
-            longitude: coord.coordinate.longitude,
             timezoneID: TimeZone.current.identifier,
             source: "Mac Location Services"
         )
     }
 
     private func fetchIPLocation(timeout: TimeInterval) async -> AskLocationInfo? {
-        guard let url = URL(string: "https://ipwho.is/?fields=success,city,region,country,latitude,longitude,timezone") else {
+        guard let url = URL(string: "https://ipwho.is/?fields=success,city,region,country,timezone") else {
             return nil
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await ipSession.data(for: req),
               let http = resp as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -217,8 +213,6 @@ final class LiveAskContextProvider: NSObject, AskContextProviding, CLLocationMan
             city: (json["city"] as? String) ?? "",
             region: (json["region"] as? String) ?? "",
             country: (json["country"] as? String) ?? "",
-            latitude: json["latitude"] as? Double,
-            longitude: json["longitude"] as? Double,
             timezoneID: (tzDict?["id"] as? String) ?? TimeZone.current.identifier,
             source: "Approximate location (IP)"
         )

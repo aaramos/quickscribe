@@ -56,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)  // LSUIElement belt-and-suspenders
         SettingsWindow.installEditMenuIfNeeded()
 
+        // 2.3.0 left an IP location answer in the shared web cache. Nothing uses that cache now.
+        URLCache.shared.removeAllCachedResponses()
+
         // Keep the default Ask server synced with QuickScribe's configured Inference server.
         askStore.syncWithConfiguredEndpoint(endpointStore.load())
         _ = askPane

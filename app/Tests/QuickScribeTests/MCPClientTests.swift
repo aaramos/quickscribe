@@ -96,7 +96,8 @@ final class MCPClientTests: XCTestCase {
         XCTAssertEqual(loaded.mcpServers[1].name, "Weather")
         XCTAssertEqual(loaded.mcpServers[1].address, MCPServerProfile.defaultWeatherMCPLocalURL)
         XCTAssertTrue(loaded.mcpToolsEnabled)
-        XCTAssertTrue(loaded.shareTimeAndLocation)
+        XCTAssertFalse(loaded.shareTimeAndLocation)
+        XCTAssertEqual(loaded.mcpServers.map(\.enabled), [false, false])
         XCTAssertTrue(loaded.didSeedDefaultWeatherMCP)
 
         // Removing Weather must persist and NOT re-seed on subsequent loads.
@@ -118,7 +119,7 @@ final class MCPClientTests: XCTestCase {
         service.queue(service.text(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"web_search","description":"Search web","inputSchema":{"type":"object","properties":{"query":{"type":"string"}}}}]}}"#), forPath: "/mcp")
         // 2. LLM round 1 emits split streamed tool call delta for web_search
         let round1 = [
-            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"web_","arguments":"{\"query\":"}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"Web_Router__web_","arguments":"{\"query\":"}}]}}]}"#,
             #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"search","arguments":"\"Mac Studio\"}"}}]},"finish_reason":"tool_calls"}]}"#,
             "data: [DONE]",
         ].joined(separator: "\n\n") + "\n\n"
@@ -146,7 +147,7 @@ final class MCPClientTests: XCTestCase {
         let controller = AskController(
             store: store,
             contextProvider: StaticAskContextProvider(
-                location: AskLocationInfo(city: "San Francisco", region: "California", country: "United States", latitude: 35.28, longitude: -120.66, timezoneID: "America/Los_Angeles", source: "Test")
+                location: AskLocationInfo(city: "San Francisco", region: "California", country: "United States", timezoneID: "America/Los_Angeles", source: "Test")
             )
         )
         controller.sendTypedFollowUp("What chips does the Mac Studio use?")
@@ -185,7 +186,7 @@ final class MCPClientTests: XCTestCase {
         let badTZ = AskLocalContextFormatter.executeTimeTool(argumentsJSON: #"{"timezone":"Not/A_Zone"}"#, now: fixed)
         XCTAssertTrue(badTZ.isError)
 
-        let loc = AskLocationInfo(city: "San Francisco", region: "California", country: "United States", latitude: 35.2828, longitude: -120.6596, timezoneID: "America/Los_Angeles", source: "Test")
+        let loc = AskLocationInfo(city: "San Francisco", region: "California", country: "United States", timezoneID: "America/Los_Angeles", source: "Test")
         let locRes = AskLocalContextFormatter.formatLocationToolResult(loc)
         XCTAssertFalse(locRes.isError)
         XCTAssertTrue(locRes.text.contains("San Francisco, California, United States"))
@@ -255,7 +256,7 @@ final class MCPClientTests: XCTestCase {
         service.queue(service.text(#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{}}}"#), forPath: "/mcp")
         service.queue(service.text(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"web_search","description":"Search web","inputSchema":{"type":"object","properties":{"query":{"type":"string"}}}}]}}"#), forPath: "/mcp")
         // 2. LLM round 1 emits raw Qwen4 XML tool_call inside delta.content
-        let rawXML = "<tool_call>\\n<function=web_search>\\n<parameter=query>\\n119th Congress summary\\n</parameter>\\n<parameter=days>\\n3\\n</parameter>\\n</function>\\n</tool_call>"
+        let rawXML = "<tool_call>\\n<function=Web_Router__web_search>\\n<parameter=query>\\n119th Congress summary\\n</parameter>\\n<parameter=days>\\n3\\n</parameter>\\n</function>\\n</tool_call>"
         let round1 = "data: {\"choices\":[{\"delta\":{\"content\":\"\(rawXML)\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
         service.queue(service.text(round1, contentType: "text/event-stream"), forPath: "/v1/chat/completions")
         // 3. MCP initialize + tools/call
@@ -295,4 +296,82 @@ final class MCPClientTests: XCTestCase {
         XCTAssertFalse(finalAnswer.contains("<tool_call>"))
         XCTAssertEqual(controller.model.turns.last?.toolActivities.first?.displayLabel, "Searching: \"119th Congress summary\"")
     }
+
+    // MARK: - Privacy defaults
+
+    func testFreshSettingsShareNothingAndTrustNoToolServer() {
+        let fresh = AskSettingsStore(defaults: defaults, secrets: secrets).load()
+        XCTAssertFalse(fresh.shareTimeAndLocation)
+        XCTAssertFalse(fresh.mcpServers.contains { $0.enabled })
+    }
+
+    func testSettingsFrom230AreTurnedOffOnceAndLaterChoicesStick() throws {
+        let store = AskSettingsStore(defaults: defaults, secrets: secrets)
+        var router = MCPServerProfile.defaultWebRouter
+        router.enabled = true
+        var moved = MCPServerProfile.defaultWeatherMCP
+        moved.address = "https://weather.example/mcp"
+        moved.enabled = true
+        let own = MCPServerProfile(name: "Mine", address: "http://127.0.0.1:9000/mcp")
+        store.save(AskSettings(enabled: true, mcpServers: [router, moved, own],
+                               shareTimeAndLocation: true, privacyDefaultsVersion: 0))
+
+        var loaded = store.load()
+        XCTAssertTrue(loaded.enabled)
+        XCTAssertFalse(loaded.shareTimeAndLocation)
+        // Only the untouched built-in entry goes off; servers the person set up stay on.
+        XCTAssertEqual(loaded.mcpServers.map(\.enabled), [false, true, true])
+
+        loaded.shareTimeAndLocation = true
+        loaded.mcpServers[0].enabled = true
+        store.save(loaded)
+        XCTAssertEqual(store.load(), loaded)
+    }
+
+    @MainActor
+    func testLocationIsLookedUpOnlyWithAskAndSharingBothOn() async throws {
+        for (enabled, share, expected) in [(false, true, 0), (true, false, 0), (true, true, 1)] {
+            let store = AskSettingsStore(defaults: defaults, secrets: secrets)
+            store.save(AskSettings(enabled: enabled, shareTimeAndLocation: share))
+            let provider = CountingContextProvider()
+            let controller = AskController(store: store, contextProvider: provider)
+            controller.warmContext()
+            try await Task.sleep(nanoseconds: 100_000_000)
+            XCTAssertEqual(provider.lookups, expected, "enabled=\(enabled) share=\(share)")
+        }
+    }
+
+    func testRouterKeepsSameNamedToolsApart() throws {
+        func tool(_ name: String, _ s: MCPServerProfile) -> MCPToolDefinition {
+            MCPToolDefinition(serverID: s.id, serverName: s.name, name: name, description: "")
+        }
+        let a = MCPServerProfile(name: "Web Router", address: "http://127.0.0.1:1/mcp")
+        let b = MCPServerProfile(name: "Other", address: "http://127.0.0.1:2/mcp")
+        let twin = MCPServerProfile(name: "Web Router", address: "http://127.0.0.1:3/mcp")
+        var router = MCPToolRouter()
+        let names = [a, b, twin].map { router.add(tool("web_search", $0), server: $0).name }
+        XCTAssertEqual(names, ["Web_Router__web_search", "Other__web_search", "Web_Router__web_search_2"])
+        XCTAssertEqual(names.map { router.route(for: $0)?.server.id }, [a.id, b.id, twin.id])
+        XCTAssertEqual(router.route(for: names[2])?.toolName, "web_search")
+        XCTAssertNil(router.route(for: "web_search"))
+
+        // A server cannot take over a built-in tool, and names stay within the API's rules.
+        XCTAssertNotEqual(router.add(tool("get_my_location", b), server: b).name, "get_my_location")
+        let odd = MCPServerProfile(name: String(repeating: "é b", count: 30), address: "http://127.0.0.1:4/mcp")
+        let long = router.add(tool(String(repeating: "x.y", count: 40), odd), server: odd).name
+        XCTAssertNotNil(long.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression))
+    }
+}
+
+private final class CountingContextProvider: AskContextProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var lookups: Int { lock.withLock { count } }
+    func resolveLocation(customOverride: String) async -> AskLocationInfo? {
+        lock.withLock { count += 1 }
+        return nil
+    }
+    func cachedLocation() -> AskLocationInfo? { nil }
+    @MainActor func requestMacLocationPermission() {}
+    @MainActor var macLocationStatusSummary: String { "" }
 }
