@@ -444,6 +444,68 @@ final class SessionReleaseTests: XCTestCase {
         }
     }
 
+    // MARK: - Ask live-word recovery
+
+    func testAskUsesRecognizedWordsEvenWhenSilenceFloorTrippedAfterLiveWordsShown() {
+        var received: (String, Bool)?
+        var emptyCalled = false
+        session.onAskTranscript = { raw, review in received = (raw, review) }
+        session.onAskEmpty = { emptyCalled = true }
+
+        session.captureOwner = .ask(review: false)
+        session.lastLiveWords = "What's the weather?"
+        session.silentSessionOverride = true
+        session.serviceHeardNoSpeech = false
+
+        session.resolveFinalText("What's the weather?", generation: session.generation)
+
+        XCTAssertEqual(received?.0, "What's the weather?")
+        XCTAssertEqual(received?.1, false)
+        XCTAssertFalse(emptyCalled)
+        XCTAssertFalse(session.pillLog.contains {
+            if case .error(let msg) = $0 { return msg == "Didn't catch that" }
+            return false
+        })
+    }
+
+    func testAskRecoversLiveWordsWhenFinalTranscriptEmptyOrServiceSaysNoSpeech() {
+        var received: [String] = []
+        session.onAskTranscript = { raw, _ in received.append(raw) }
+
+        // Case 1: service flagged no speech after live words were shown
+        session.captureOwner = .ask(review: false)
+        session.lastLiveWords = "Summarize today's news"
+        session.silentSessionOverride = false
+        session.serviceHeardNoSpeech = true
+        session.resolveFinalText("Thank you.", generation: session.generation)
+        XCTAssertEqual(received, ["Summarize today's news"])
+        XCTAssertFalse(session.serviceHeardNoSpeech)
+
+        // Case 2: final transcript came back empty after live words were shown
+        session.captureOwner = .ask(review: true)
+        session.lastLiveWords = "Draft a follow-up"
+        session.silentSessionOverride = false
+        session.serviceHeardNoSpeech = false
+        session.resolveFinalText("", generation: session.generation)
+        XCTAssertEqual(received, ["Summarize today's news", "Draft a follow-up"])
+    }
+
+    func testAskShowsDidntCatchThatWhenTrulySilentWithNoLiveWords() {
+        var received: String?
+        var emptyCalled = false
+        session.onAskTranscript = { raw, _ in received = raw }
+        session.onAskEmpty = { emptyCalled = true }
+
+        session.captureOwner = .ask(review: false)
+        session.lastLiveWords = ""
+        session.silentSessionOverride = true
+        session.resolveFinalText("Thank you.", generation: session.generation)
+
+        XCTAssertNil(received)
+        XCTAssertTrue(emptyCalled)
+        XCTAssertEqual(session.pillLog.last, .error("Didn't catch that"))
+    }
+
     // MARK: - Stubs
 
     private final class FakeCleaner: Cleaning, @unchecked Sendable {

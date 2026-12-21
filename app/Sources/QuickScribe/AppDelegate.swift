@@ -8,6 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let prompts = PromptLibrary(fileURL: AppInfo.dataFolder.appendingPathComponent("prompts.json"))
     private lazy var endpointStore = EndpointSettingsStore(secrets: KeychainSecrets(service: AppInfo.bundleID + ".endpoint"))
+    private lazy var askStore = AskSettingsStore(secrets: KeychainProfileSecrets(servicePrefix: AppInfo.bundleID))
+    private lazy var activeAppTracker = ActiveAppTracker()
+    private lazy var askController = AskController(store: askStore, endpointStore: endpointStore, appTracker: activeAppTracker)
+    private lazy var askPane = AskPaneController(controller: askController)
+    private lazy var askSettingsWindow = AskSettingsWindow(askController: askController)
     private lazy var session = SessionController(prompts: prompts, endpointStore: endpointStore)
     /// What the two model submenus show, and the background refresh behind them.
     private lazy var modelStore = MenuModelStore(endpointStore: endpointStore)
@@ -17,7 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the list never changes under the person reading it.
     private var menuIsOpen = false
     private var rebuildAfterClose = false
-    private lazy var settingsWindow = SettingsWindow(library: prompts, endpointStore: endpointStore)
+    private lazy var settingsWindow = SettingsWindow(
+        library: prompts,
+        endpointStore: endpointStore,
+        askStore: askStore,
+        onAskSettingsChanged: { [weak self] in self?.syncAskConfig() },
+        onOpenAskSettings: { [weak self] in self?.askSettingsWindow.show() }
+    )
 
     /// Icon A equalizer animation — runs ONLY while recording.
     /// Static template glyph at rest so idle CPU is zero.
@@ -43,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)  // LSUIElement belt-and-suspenders
+        SettingsWindow.installEditMenuIfNeeded()
+
+        // Keep the default Ask server synced with QuickScribe's configured Inference server.
+        askStore.syncWithConfiguredEndpoint(endpointStore.load())
+        _ = askPane
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = MenuBarIcon.image()
@@ -50,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = AppInfo.displayName
 
         wireMenuActions()
+        wireAskMode()
         // The store is told where answers go and starts fetching before the
         // first menu is built, or that menu shows a false empty list.
         MenuLaunch.start(store: modelStore,
@@ -59,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if addressChanged { self.modelStore.addressChanged() }
             if keyChanged { self.modelStore.keyChanged() }
+            self.askStore.syncWithConfiguredEndpoint(self.endpointStore.load())
+            self.askController.reloadSettings()
             self.modelStore.refreshIfUseful()
             self.rebuildMenu()
         }
@@ -338,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The menu is a value: everything it shows is read now, and a menu
         // already open keeps what it was given.
         let settings = endpointStore.load()
+        let askSettings = askStore.load()
         let state = MainMenuAssembly.State(
             hotkeysOff: !hotkeysLive,
             cleanupProblem: cleanupProblem,
@@ -347,6 +367,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updateVersion: availableUpdate?.version,
             speechModel: settings.speechModel,
             cleanupModel: settings.cleanupModel,
+            askEnabled: askSettings.enabled,
+            askQuickShortcutLabel: askSettings.quickChord.plainLabel,
+            askServerName: askSettings.activeServer?.name,
+            askServers: askSettings.servers.map { ($0.id, $0.name) },
+            askActiveServerID: askSettings.activeServerID,
             updateInstallable: updateInstallable,
             updateInstalling: updateInstalling)
         statusItem.menu = menuAssembly.build(state)
@@ -389,8 +414,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // next main-queue turn rather than racing that action.
                 DispatchQueue.main.async { [weak self] in self?.rebuildMenu() }
             },
+            openAskSettings: { [weak self] in self?.askSettingsWindow.show() },
+            selectAskServer: { [weak self] id in self?.askController.selectServer(id) },
             installUpdate: { [weak self] in self?.installUpdate() },
             showAbout: { [weak self] in self?.showAbout() })
+    }
+
+    private func wireAskMode() {
+        askController.onOpenSettings = { [weak self] in self?.askSettingsWindow.show() }
+        askController.onSettingsChanged = { [weak self] in self?.syncAskConfig() }
+        session.onAskWillStart = { [weak self] in self?.askController.handleWillStartSpokenAsk() }
+        session.onAskTranscript = { [weak self] raw, isReview in
+            self?.askController.handleSpokenRequest(transcript: raw, isReview: isReview)
+        }
+        syncAskConfig()
+        askController.warmContext()
+    }
+
+    private func syncAskConfig() {
+        askController.reloadSettings()
+        let ask = askStore.load()
+        session.hotkeys.askConfig = HotkeyManager.AskHotkeyConfig(
+            enabled: ask.enabled,
+            quick: ask.quickChord,
+            review: ask.reviewChord
+        )
+        rebuildMenu()
     }
 
     /// Apple Native, or a server model, on one route only: speech and cleanup

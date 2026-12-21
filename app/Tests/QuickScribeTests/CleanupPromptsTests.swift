@@ -40,7 +40,7 @@ final class CleanupPromptsTests: XCTestCase {
     func testPromptEnhancerIsEditableLikeTheOtherModes() throws {
         let library = PromptLibrary(fileURL: URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("qs-routes-\(UUID().uuidString).json"))
-        XCTAssertEqual(library.entries().map(\.id), ["polish", "concise", "active_voice", "prompt_enhancer"])
+        XCTAssertEqual(library.entries().map(\.id), ["polish", "concise", "active_voice", "prompt_enhancer", "rewrite"])
         XCTAssertEqual(library.entry("prompt_enhancer")?.label, "Prompt Enhancer")
         XCTAssertEqual(try library.save("prompt_enhancer", text: "Mine.").custom, true)
         XCTAssertEqual(library.prompt("prompt_enhancer", route: .service), "Mine.")

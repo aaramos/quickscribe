@@ -12,10 +12,16 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private(set) var window: NSWindow?
     private let library: PromptLibrary
     let endpointStore: EndpointSettingsStore
+    let askStore: AskSettingsStore?
+    private let onAskSettingsChanged: (() -> Void)?
+    private let onOpenAskSettings: (() -> Void)?
+    private var askEnableCheckbox: NSButton?
     private var drafts = PromptDrafts()
-    private var modeID = RefineMode.all[0].id
+    private static let editableModes: [RefineMode] =
+        RefineMode.all + [RefineMode(id: RefineMode.rewriteProfile, title: "Rewrite")]
+    private var modeID = editableModes[0].id
 
-    private let modePicker = NSSegmentedControl(labels: RefineMode.all.map(\.title),
+    private let modePicker = NSSegmentedControl(labels: editableModes.map(\.title),
                                                 trackingMode: .selectOne, target: nil, action: nil)
     private let editor = SettingsWindow.makeTextView()
     private let status = NSTextField(labelWithString: "")
@@ -35,9 +41,18 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// be refreshed and a stale one dropped. (whether the address changed, whether the key changed)
     var onConnectionChanged: ((Bool, Bool) -> Void)?
 
-    init(library: PromptLibrary, endpointStore: EndpointSettingsStore) {
+    init(
+        library: PromptLibrary,
+        endpointStore: EndpointSettingsStore,
+        askStore: AskSettingsStore? = nil,
+        onAskSettingsChanged: (() -> Void)? = nil,
+        onOpenAskSettings: (() -> Void)? = nil
+    ) {
         self.library = library
         self.endpointStore = endpointStore
+        self.askStore = askStore
+        self.onAskSettingsChanged = onAskSettingsChanged
+        self.onOpenAskSettings = onOpenAskSettings
         super.init()
     }
 
@@ -67,6 +82,9 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private func reload() {
         drafts.load(library.entries())
         showCurrentMode()
+        if let askStore {
+            askEnableCheckbox?.state = askStore.load().enabled ? .on : .off
+        }
     }
 
     private var cleanupRoute: CleanupRoute {
@@ -102,7 +120,7 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     // MARK: - Actions
 
     @objc private func modeChanged() {
-        modeID = RefineMode.all[modePicker.selectedSegment].id
+        modeID = Self.editableModes[modePicker.selectedSegment].id
         showCurrentMode()
     }
 
@@ -196,7 +214,7 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// A menu-bar app has no main menu, and text fields only get ⌘C, ⌘V, ⌘A and
     /// ⌘Z from one. It stays out of sight because the app has no menu bar.
-    private func installEditMenu() {
+    static func installEditMenuIfNeeded() {
         guard NSApp.mainMenu == nil else { return }
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -211,6 +229,22 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         let main = NSMenu()
         main.addItem(holder)
         NSApp.mainMenu = main
+    }
+
+    private func installEditMenu() {
+        Self.installEditMenuIfNeeded()
+    }
+
+    @objc private func askEnableToggled(_ sender: NSButton) {
+        guard let askStore else { return }
+        var ask = askStore.load()
+        ask.enabled = sender.state == .on
+        askStore.save(ask)
+        onAskSettingsChanged?()
+    }
+
+    @objc private func openAskSettingsTapped() {
+        onOpenAskSettings?()
     }
 
     private static func makeTextView() -> NSTextView {
@@ -247,7 +281,8 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private func buildWindow() -> NSWindow {
         modePicker.target = self
         modePicker.action = #selector(modeChanged)
-        modePicker.selectedSegment = RefineMode.all.firstIndex { $0.id == modeID } ?? 0
+        modePicker.selectedSegment = Self.editableModes.firstIndex { $0.id == modeID } ?? 0
+        modePicker.widthAnchor.constraint(lessThanOrEqualToConstant: 608).isActive = true
         editor.delegate = self
         saveButton.target = self
         saveButton.action = #selector(saveTapped)
@@ -314,9 +349,7 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
 
         let buttons = NSStackView(views: [status, NSView(), resetButton, saveButton])
-        // Top-aligned inside the window's scroller: the report can grow and
-        // the window still fits a small screen.
-        let stack = FlippedStackView(views: [
+        var views: [NSView] = [
             serviceStack,
             heading("Refine Prompts"),
             modePicker,
@@ -326,7 +359,25 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             scrolling(sampleInput, height: 60),
             testButton,
             scrolling(testOutput, height: 90),
-        ])
+        ]
+        if let askStore {
+            let toggle = NSButton(checkboxWithTitle: "Enable Ask mode", target: self, action: #selector(askEnableToggled(_:)))
+            toggle.state = askStore.load().enabled ? .on : .off
+            askEnableCheckbox = toggle
+            let configure = NSButton(title: "Ask Settings…", target: self, action: #selector(openAskSettingsTapped))
+            let askRow = NSStackView(views: [toggle, NSView(), configure])
+            askRow.orientation = .horizontal
+            askRow.spacing = 10
+            let askSection = NSStackView(views: [heading("Ask Mode"), askRow])
+            askSection.orientation = .vertical
+            askSection.alignment = .leading
+            askSection.spacing = 6
+            views.append(askSection)
+            askRow.widthAnchor.constraint(equalToConstant: 608).isActive = true
+        }
+        // Top-aligned inside the window's scroller: the report can grow and
+        // the window still fits a small screen.
+        let stack = FlippedStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8

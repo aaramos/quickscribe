@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import QuickScribeCore
 
 /// Global hotkey listener (CGEvent tap — works while other apps are focused;
 /// requires Accessibility permission).
@@ -24,13 +25,30 @@ final class HotkeyManager {
     enum Intent: Equatable {
         case start(rewrite: Bool)
         case stop(rewrite: Bool)
+        case startAsk(review: Bool)
+        case stopAsk(review: Bool)
         case cancel
         case selectMode(index: Int)
     }
 
-    var onIntent: ((Intent) -> Void)?
+    struct AskHotkeyConfig: Equatable {
+        var enabled: Bool
+        var quick: ModifierChord
+        var review: ModifierChord
 
-    fileprivate enum State: Equatable { case idle, pending, capturing }
+        static let disabled = AskHotkeyConfig(enabled: false, quick: .ctrlOption, review: .ctrlOptionShift)
+    }
+
+    var onIntent: ((Intent) -> Void)?
+    var askConfig: AskHotkeyConfig = .disabled
+
+    fileprivate enum State: Equatable {
+        case idle
+        case pending
+        case capturing
+        case pendingAsk
+        case capturingAsk
+    }
     func _handleForTesting(type: CGEventType, event: CGEvent) { handle(type: type, event: event) }
 
     private var eventTap: CFMachPort?
@@ -40,6 +58,7 @@ final class HotkeyManager {
     private var state: State = .idle
     private var pendingRewrite = false
     private var capturedRewrite = false
+    private var capturedAskReview = false
     private var dwellTimer: Timer?
 
     /// Subset of CGEventFlags we reason about (device-independent masks).
@@ -61,6 +80,41 @@ final class HotkeyManager {
         hasCtrlCmd(flags) && mods(flags).contains(.maskShift)
     }
 
+    static func chordMask(_ chord: ModifierChord) -> CGEventFlags {
+        var mask: CGEventFlags = []
+        if chord.needsControl { mask.insert(.maskControl) }
+        if chord.needsOption { mask.insert(.maskAlternate) }
+        if chord.needsCommand { mask.insert(.maskCommand) }
+        if chord.needsShift { mask.insert(.maskShift) }
+        return mask
+    }
+
+    /// Returns `review: Bool` if the current flags match an enabled Ask chord (and NOT Dictate's ⌃⌘).
+    /// When one Ask chord is a superset of the other (e.g. ⌃⌥⇧ vs ⌃⌥), the more specific chord wins.
+    static func matchAskChord(flags: CGEventFlags, config: AskHotkeyConfig) -> Bool? {
+        guard config.enabled else { return nil }
+        let m = mods(flags)
+        if hasCtrlCmd(m) { return nil } // Dictate always owns ⌃⌘
+        let candidates: [(review: Bool, chord: ModifierChord)] = [
+            (true, config.review),
+            (false, config.quick),
+        ].sorted { $0.chord.specificity > $1.chord.specificity }
+
+        for candidate in candidates {
+            let need = chordMask(candidate.chord)
+            if m.intersection(need) == need && m == need {
+                return candidate.review
+            }
+        }
+        return nil
+    }
+
+    static func stillHoldingAskChord(flags: CGEventFlags, review: Bool, config: AskHotkeyConfig) -> Bool {
+        let chord = review ? config.review : config.quick
+        let need = chordMask(chord)
+        return mods(flags).intersection(need) == need
+    }
+
     /// ⌃⌘ plus exactly one of the number keys 1, 2, 3, 4 (virtual key codes 18-21),
     /// with no other modifier, picks that mode.
     static func modeIndex(keyCode: Int64, flags: CGEventFlags) -> Int? {
@@ -76,7 +130,14 @@ final class HotkeyManager {
     /// the stop intent must carry it, not whatever ⇧ is doing at release.
     /// `flags` is the TRACKED modifier mask (see handle()), not the raw
     /// event flags — a keyUp event's flags omit the key being released.
-    fileprivate static func reduce(state: State, type: CGEventType, flags: CGEventFlags, capturedRewrite: Bool = false) -> (Intent?, State) {
+    fileprivate static func reduce(
+        state: State,
+        type: CGEventType,
+        flags: CGEventFlags,
+        capturedRewrite: Bool = false,
+        capturedAskReview: Bool = false,
+        askConfig: AskHotkeyConfig = .disabled
+    ) -> (Intent?, State) {
         switch type {
         case .flagsChanged:
             switch state {
@@ -86,15 +147,29 @@ final class HotkeyManager {
                     // re-arms (profile snapshot happens at fire time).
                     return (nil, .pending)
                 }
+                if matchAskChord(flags: flags, config: askConfig) != nil {
+                    return (nil, .pendingAsk)
+                }
                 return (nil, .idle)
             case .pending:
                 if !hasCtrlCmd(flags) {
                     // Released a modifier before dwell elapsed → nothing ever
                     // started; a plain modifier release passes through.
+                    if matchAskChord(flags: flags, config: askConfig) != nil {
+                        return (nil, .pendingAsk)
+                    }
                     return (nil, .idle)
                 }
                 // ⌃⌘ still held (⇧ may have toggled) → re-arm dwell window.
                 return (nil, .pending)
+            case .pendingAsk:
+                if hasCtrlCmd(flags) {
+                    return (nil, .pending)
+                }
+                if matchAskChord(flags: flags, config: askConfig) != nil {
+                    return (nil, .pendingAsk)
+                }
+                return (nil, .idle)
             case .capturing:
                 if !hasCtrlCmd(flags) {
                     // Release of EITHER ⌃ or ⌘ = stop → polish → insert.
@@ -103,16 +178,21 @@ final class HotkeyManager {
                 }
                 // ⇧ pressed/released while ⌃⌘ still held: profile update, no intent.
                 return (nil, .capturing)
+            case .capturingAsk:
+                if !stillHoldingAskChord(flags: flags, review: capturedAskReview, config: askConfig) {
+                    return (.stopAsk(review: capturedAskReview), .idle)
+                }
+                return (nil, .capturingAsk)
             }
         case .keyDown:
             switch state {
             case .idle:
                 return (nil, .idle)
-            case .pending:
-                // A key arrived inside the dwell window (⌃⌘F, ⌃⌘Q, ⌃⌘Space…).
+            case .pending, .pendingAsk:
+                // A key arrived inside the dwell window (⌃⌘F, ⌃⌘Q, ⌃⌥←…).
                 // Abort the pending start; the chord was a system shortcut.
                 return (nil, .idle)
-            case .capturing:
+            case .capturing, .capturingAsk:
                 // Any key during capture cancels with nothing inserted.
                 // (Esc arrives here too — the overlay monitor does the
                 // clipboard-safe cancel; identical outcome by design.)
@@ -193,16 +273,24 @@ final class HotkeyManager {
         lastFlags = flags
         switch type {
         case .flagsChanged:
-            let (intent, next) = Self.reduce(state: state, type: type, flags: flags, capturedRewrite: capturedRewrite)
+            let (intent, next) = Self.reduce(
+                state: state,
+                type: type,
+                flags: flags,
+                capturedRewrite: capturedRewrite,
+                capturedAskReview: capturedAskReview,
+                askConfig: askConfig
+            )
             switch next {
             case .pending:
                 pendingRewrite = Self.isRewrite(flags)
                 armDwell()
+            case .pendingAsk:
+                armAskDwell()
             case .idle:
                 dwellTimer?.invalidate(); dwellTimer = nil
-            case .capturing:
-                // ⇧ toggling mid-capture does NOT change the profile —
-                // it was locked in when capture started.
+            case .capturing, .capturingAsk:
+                // ⇧ toggling mid-capture does NOT change the locked profile.
                 break
             }
             state = next
@@ -212,15 +300,22 @@ final class HotkeyManager {
             if let index = Self.modeIndex(keyCode: keyCode, flags: flags) {
                 // Inside the dwell window this was a shortcut, not a hold: nothing
                 // starts. An already-running capture keeps going.
-                if state == .pending {
+                if state == .pending || state == .pendingAsk {
                     dwellTimer?.invalidate(); dwellTimer = nil
                     state = .idle
                 }
                 emit(.selectMode(index: index))
                 return
             }
-            let (intent, next) = Self.reduce(state: state, type: type, flags: flags)
-            if next != .pending { dwellTimer?.invalidate(); dwellTimer = nil }
+            let (intent, next) = Self.reduce(
+                state: state,
+                type: type,
+                flags: flags,
+                capturedRewrite: capturedRewrite,
+                capturedAskReview: capturedAskReview,
+                askConfig: askConfig
+            )
+            if next != .pending && next != .pendingAsk { dwellTimer?.invalidate(); dwellTimer = nil }
             state = next
             emit(intent)
         default:
@@ -236,6 +331,21 @@ final class HotkeyManager {
             self.state = .capturing
             self.capturedRewrite = Self.isRewrite(self.lastFlags)
             self.emit(.start(rewrite: self.capturedRewrite))
+        }
+    }
+
+    /// Dwell for Ask chords: capture begins only if the matched Ask chord is still held.
+    private func armAskDwell() {
+        dwellTimer?.invalidate()
+        dwellTimer = Timer.scheduledTimer(withTimeInterval: AppInfo.holdDwell, repeats: false) { [weak self] _ in
+            guard let self = self, case .pendingAsk = self.state,
+                  let review = Self.matchAskChord(flags: self.lastFlags, config: self.askConfig) else {
+                self?.state = .idle
+                return
+            }
+            self.state = .capturingAsk
+            self.capturedAskReview = review
+            self.emit(.startAsk(review: review))
         }
     }
 

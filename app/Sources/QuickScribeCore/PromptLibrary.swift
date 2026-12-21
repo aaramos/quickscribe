@@ -31,7 +31,17 @@ public final class PromptLibrary {
     public static let labels: [(id: String, label: String)] = [
         ("polish", "Polish"), ("concise", "Concise"), ("active_voice", "Active Voice"),
         (FactoryPrompts.promptEnhancerID, "Prompt Enhancer"),
+        (FactoryPrompts.rewriteID, "Rewrite"),
     ]
+
+    private static func factoryText(for mode: String) -> String? {
+        if mode == FactoryPrompts.rewriteID { return FactoryPrompts.rewrite }
+        return FactoryPrompts.all[mode]
+    }
+
+    private static func serviceFactoryText(for mode: String) -> String? {
+        ServicePrompts.all[mode]
+    }
 
     private let fileURL: URL
     private var overrides: [String: String]
@@ -55,10 +65,10 @@ public final class PromptLibrary {
     /// longer set. A person's own prompt for a mode wins on BOTH
     /// routes, because it is their wording, not our tuning.
     public func prompt(_ mode: String, route: CleanupRoute = .apple) -> String {
+        if let custom = overrides[mode] { return custom }
         if mode == FactoryPrompts.rewriteID {
             return route == .service ? ServicePrompts.rewrite : FactoryPrompts.rewrite
         }
-        if let custom = overrides[mode] { return custom }
         if route == .service { return ServicePrompts.all[mode] ?? ServicePrompts.polish }
         return FactoryPrompts.all[mode] ?? FactoryPrompts.polish
     }
@@ -66,7 +76,7 @@ public final class PromptLibrary {
     public func entries() -> [PromptEntry] { Self.labels.compactMap { entry($0.id) } }
 
     public func entry(_ mode: String) -> PromptEntry? {
-        guard let factory = FactoryPrompts.all[mode],
+        guard let factory = Self.factoryText(for: mode),
               let label = Self.labels.first(where: { $0.id == mode })?.label else { return nil }
         return PromptEntry(id: mode, label: label, prompt: overrides[mode] ?? factory,
                            factory: factory, custom: overrides[mode] != nil)
@@ -74,18 +84,18 @@ public final class PromptLibrary {
 
     @discardableResult
     public func save(_ mode: String, text: String) throws -> PromptEntry {
-        guard let factory = FactoryPrompts.all[mode] else { throw PromptProblem.unknownMode }
+        guard let factory = Self.factoryText(for: mode) else { throw PromptProblem.unknownMode }
         try Self.validate(text)
         // Either route's factory text is still factory: matching it saves
         // nothing custom, so Reset and "Factory default" stay honest.
-        overrides[mode] = (text == factory || text == ServicePrompts.all[mode]) ? nil : text
+        overrides[mode] = (text == factory || text == Self.serviceFactoryText(for: mode)) ? nil : text
         try persist()
         return entry(mode)!
     }
 
     @discardableResult
     public func reset(_ mode: String) throws -> PromptEntry {
-        guard FactoryPrompts.all[mode] != nil else { throw PromptProblem.unknownMode }
+        guard Self.factoryText(for: mode) != nil else { throw PromptProblem.unknownMode }
         overrides[mode] = nil
         try persist()
         return entry(mode)!
@@ -96,7 +106,7 @@ public final class PromptLibrary {
         guard let data = try? Data(contentsOf: url),
               let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         var clean: [String: String] = [:]
-        for (mode, value) in raw where FactoryPrompts.all[mode] != nil {
+        for (mode, value) in raw where factoryText(for: mode) != nil {
             if let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 clean[mode] = text
             }

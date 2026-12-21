@@ -8,9 +8,15 @@ import QuartzCore
 /// pasted text can differ once cleanup has run.
 @MainActor
 final class OverlayController {
+    enum RecordingKind: Equatable {
+        case dictate
+        case quickAsk
+        case reviewAsk
+    }
+
     enum State: Equatable {
         case hidden
-        case recording(mode: String, words: String = "")
+        case recording(mode: String, words: String = "", kind: RecordingKind = .dictate)
         case processing
         case inserted
         case degraded        // model unavailable, refused or too slow: tidied text inserted
@@ -22,7 +28,7 @@ final class OverlayController {
         var message: String {
             switch self {
             case .hidden, .inserted: return ""
-            case .recording(let mode, let words): return words.isEmpty ? mode : words
+            case .recording(let mode, let words, _): return words.isEmpty ? mode : words
             case .processing: return "Cleaning up…"
             case .degraded: return "Inserted without AI cleanup"
             case .cancelled: return "Cancelled"
@@ -47,6 +53,11 @@ final class OverlayController {
         var isRecording: Bool {
             if case .recording = self { return true }
             return false
+        }
+
+        var recordingKind: RecordingKind {
+            if case .recording(_, _, let kind) = self { return kind }
+            return .dictate
         }
     }
 
@@ -151,13 +162,14 @@ final class OverlayController {
         arrange(forRecording: state.isRecording)
         label.stringValue = state.message
         label.isHidden = state.message.isEmpty
-        if case .recording(_, let words) = state {
+        if case .recording(_, let words, _) = state {
             label.textColor = words.isEmpty ? .secondaryLabelColor : .labelColor
             label.lineBreakMode = .byTruncatingHead   // the newest words matter most
         } else {
             label.textColor = .labelColor
             label.lineBreakMode = .byTruncatingTail
         }
+        levels.kind = state.recordingKind
         levels.isHidden = !state.isRecording
         levels.isAnimating = state.isRecording
         if state == .processing {
@@ -255,6 +267,20 @@ final class WaveformView: NSView {
     /// so light mode uses a deep indigo instead.
     private static let glowOnDark = NSGradient(colors: [violet, .white, .white, .white, violet])
     private static let coreOnLight = NSGradient(colors: [indigo, blue, indigo])
+    // Quick Ask: crisp Apple/Google blue
+    private static let quickBlue = NSColor(srgbRed: 0.0, green: 0.48, blue: 1.0, alpha: 1)
+    private static let quickCyan = NSColor(srgbRed: 0.16, green: 0.56, blue: 0.98, alpha: 1)
+    private static let quickGradient = NSGradient(colors: [quickCyan, quickBlue, quickCyan])
+    private static let quickGlowOnDark = NSGradient(colors: [quickCyan, .white, quickBlue, .white, quickCyan])
+    // Review Ask: warm coral-amber
+    private static let reviewCoral = NSColor(srgbRed: 0.95, green: 0.43, blue: 0.29, alpha: 1)
+    private static let reviewAmber = NSColor(srgbRed: 1.0, green: 0.58, blue: 0.18, alpha: 1)
+    private static let reviewGradient = NSGradient(colors: [reviewCoral, reviewAmber, reviewCoral])
+    private static let reviewGlowOnDark = NSGradient(colors: [reviewCoral, .white, reviewAmber, .white, reviewCoral])
+
+    var kind: OverlayController.RecordingKind = .dictate {
+        didSet { if kind != oldValue { needsDisplay = true } }
+    }
 
     private var target: CGFloat = 0
     private var level: CGFloat = 0
@@ -322,13 +348,26 @@ final class WaveformView: NSView {
             context.replacePathWithStrokedPath()
             context.clip()
             let isCore = strand == Self.strandCount / 2
-            (isCore ? coreGradient : Self.gradient)?.draw(in: bounds, angle: 0)
+            (isCore ? coreGradient : outerGradient)?.draw(in: bounds, angle: 0)
             context.restoreGState()
         }
     }
 
+    private var outerGradient: NSGradient? {
+        switch kind {
+        case .dictate: return Self.gradient
+        case .quickAsk: return Self.quickGradient
+        case .reviewAsk: return Self.reviewGradient
+        }
+    }
+
     private var coreGradient: NSGradient? {
-        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? Self.glowOnDark : Self.coreOnLight
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        switch kind {
+        case .dictate: return isDark ? Self.glowOnDark : Self.coreOnLight
+        case .quickAsk: return isDark ? Self.quickGlowOnDark : Self.quickGradient
+        case .reviewAsk: return isDark ? Self.reviewGlowOnDark : Self.reviewGradient
+        }
     }
 
     /// One strand: a few overlapping waves that fade to nothing at both ends. A small

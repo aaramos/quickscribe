@@ -8,8 +8,15 @@ import QuickScribeCore
 @MainActor
 final class SessionController {
     enum Mode { case idle, pushToTalk, toggled }
+    enum CaptureOwner: Equatable { case none, dictate, ask(review: Bool) }
 
     private(set) var mode: Mode = .idle
+    var captureOwner: CaptureOwner = .none
+    /// Callbacks invoked when an Ask capture finishes, hears nothing, or is cancelled.
+    var onAskTranscript: ((String, Bool) -> Void)?
+    var onAskEmpty: (() -> Void)?
+    var onAskCancelled: (() -> Void)?
+    var onAskWillStart: (() -> Void)?
     /// ⌃⌘⇧ hold: Rewrite for this session only.
     private var forcedRewrite = false
     var profile: String { forcedRewrite ? RefineMode.rewriteProfile : defaultProfile }
@@ -100,6 +107,8 @@ final class SessionController {
     /// could not refuse (a fan, traffic). Cleared with every new session, so
     /// it can only describe the session it came from.
     var serviceHeardNoSpeech = false
+    /// Most recent non-empty words shown live on the pill during this session.
+    var lastLiveWords = ""
     /// The settings this dictation started with. Read once at start and used
     /// for the whole session, so a choice made while it records (the menu can
     /// be used during hands-free) never changes the dictation in progress.
@@ -177,12 +186,19 @@ final class SessionController {
     private func handle(intent: HotkeyManager.Intent) {
         switch intent {
         case .start(let rewrite):
-            guard mode == .idle else { return } // toggled session: keyboard stays out of it
-            start(rewrite: rewrite)
+            guard mode == .idle else { return } // toggled/active session: ignore
+            start(rewrite: rewrite, owner: .dictate)
         case .stop(let rewrite):
-            // Only a push-to-talk session ends on modifier release.
-            guard mode == .pushToTalk else { return }
+            // Only a push-to-talk Dictate session ends on Dictate modifier release.
+            guard mode == .pushToTalk, captureOwner == .dictate else { return }
             _ = rewrite
+            finish()
+        case .startAsk(let review):
+            guard mode == .idle else { return } // mutual exclusion with Dictate
+            onAskWillStart?()
+            start(rewrite: false, owner: .ask(review: review))
+        case .stopAsk:
+            guard mode == .pushToTalk, case .ask = captureOwner else { return }
             finish()
         case .cancel:
             // Key pressed mid-capture → cancel, nothing inserted. In toggled
@@ -226,7 +242,7 @@ final class SessionController {
 
     // MARK: - Session lifecycle
 
-    private func start(rewrite: Bool) {
+    private func start(rewrite: Bool, owner: CaptureOwner = .dictate) {
         guard NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.originalBundleID).isEmpty else {
             pill(.error("Quit the original QuickScribe first, or both would paste."), autoHideAfter: 3.0)
             return
@@ -234,6 +250,7 @@ final class SessionController {
         // Fresh generation invalidates any stragglers from a prior session.
         generation += 1
         forcedRewrite = rewrite
+        captureOwner = owner
         modePickedThisSession = false
         insertOnce = false
         let gen = generation
@@ -247,6 +264,7 @@ final class SessionController {
         // about the last one's noise.
         pendingNotice = nil
         serviceHeardNoSpeech = false
+        lastLiveWords = ""
         // One copy of the settings for the whole dictation: what the menu says
         // now cannot change the route or the model of a dictation already
         // recording, only the next one.
@@ -278,7 +296,13 @@ final class SessionController {
         }
         mode = .pushToTalk
         overlay.resetLevels()
-        pill(.recording(mode: RefineMode.title(forProfile: profile)))   // same tick as the hotkey, so it feels instant
+        switch owner {
+        case .dictate, .none:
+            pill(.recording(mode: RefineMode.title(forProfile: profile), kind: .dictate))
+        case .ask(let review):
+            pill(.recording(mode: review ? "Review Ask" : "Quick Ask",
+                            kind: review ? .reviewAsk : .quickAsk))
+        }
         onPhaseChange?(true)
     }
 
@@ -338,7 +362,7 @@ final class SessionController {
         let settings = routeSettings()
         let route = Self.speechRoute(customChosen: customChosen,
                                      overflowed: clip?.overflowed ?? false,
-                                     silent: silent,
+                                     silent: silent && lastLiveWords.isEmpty,
                                      hasClip: (clip?.data.count ?? 0) > 44)
         if case .appleOnly(let why) = route {
             pendingNotice = why.isEmpty ? nil : .reason(why)
@@ -389,7 +413,8 @@ final class SessionController {
                 // withDeadline abandons, never waits for, a stuck recognizer:
                 // a dictation that already lost once must not hang as well.
                 guard self.generation == gen else { return }
-                let words = fallback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let appleWords = fallback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let words = appleWords.isEmpty ? self.lastLiveWords : appleWords
                 if words.isEmpty {
                     self.pill(.error("Your speech service failed, and Apple speech gave no words either."),
                               autoHideAfter: 3.5)
@@ -398,7 +423,7 @@ final class SessionController {
                     // failed upload does not spend the cleanup budget.
                     self.pendingNotice = .speechFellBack
                     self.releaseAt = self.clock()
-                    self.resolveFinalText(fallback ?? "", generation: gen)
+                    self.resolveFinalText(words, generation: gen)
                 }
             }
         }
@@ -411,6 +436,9 @@ final class SessionController {
     func cancel() {
         guard mode != .idle || overlay.state == .processing else { return }
         generation += 1               // drop in-flight transcription and cleanup results
+        let wasAsk: Bool
+        if case .ask = captureOwner { wasAsk = true } else { wasAsk = false }
+        captureOwner = .none
         mode = .idle
         captureSeconds = capture.stop()
         capture.onBuffer = nil
@@ -419,8 +447,10 @@ final class SessionController {
         speechTask = nil
         recording?.discard()          // and free the audio
         pendingNotice = nil           // a cancelled session tells no tales
+        lastLiveWords = ""
         insertOnce = true             // a late finish must not insert anymore
         pill(.cancelled, autoHideAfter: 1.2)
+        if wasAsk { onAskCancelled?() }
         onPhaseChange?(false)
     }
 

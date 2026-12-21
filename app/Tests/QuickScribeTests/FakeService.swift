@@ -21,6 +21,7 @@ final class FakeService: @unchecked Sendable {
         /// promise more bytes than it sends, then drop the connection: a stream
         /// that dies mid-reply, like a server restart between two chunks
         var cutShort: Bool = false
+        var headers: [String: String] = [:]
     }
 
     private let listener: NWListener
@@ -94,8 +95,8 @@ final class FakeService: @unchecked Sendable {
         lock.lock(); rules[path] = []; lock.unlock()
     }
 
-    func text(_ s: String, status: Int = 200, contentType: String = "application/json", delay: TimeInterval = 0) -> Rule {
-        Rule(status: status, contentType: contentType, body: Data(s.utf8), delay: delay)
+    func text(_ s: String, status: Int = 200, contentType: String = "application/json", delay: TimeInterval = 0, headers: [String: String] = [:]) -> Rule {
+        Rule(status: status, contentType: contentType, body: Data(s.utf8), delay: delay, headers: headers)
     }
 
     var received: [Received] { lock.lock(); defer { lock.unlock() }; return receivedList }
@@ -160,12 +161,14 @@ final class FakeService: @unchecked Sendable {
             respond(conn, status: 404, contentType: "application/json", body: Data(#"{"error":"no rule for \#(path)"}"#.utf8), delay: 0)
             return
         }
-        respond(conn, status: rule.status, contentType: rule.contentType, body: rule.body, delay: rule.delay, cutShort: rule.cutShort)
+        respond(conn, status: rule.status, contentType: rule.contentType, body: rule.body, delay: rule.delay, cutShort: rule.cutShort, headers: rule.headers)
     }
 
-    private func respond(_ conn: NWConnection, status: Int, contentType: String, body: Data, delay: TimeInterval, cutShort: Bool = false) {
+    private func respond(_ conn: NWConnection, status: Int, contentType: String, body: Data, delay: TimeInterval, cutShort: Bool = false, headers: [String: String] = [:]) {
         let promised = cutShort ? body.count + 512 : body.count
-        let head = "HTTP/1.1 \(status) X\r\nContent-Type: \(contentType)\r\nContent-Length: \(promised)\r\nConnection: close\r\n\r\n"
+        var extra = ""
+        for (k, v) in headers { extra += "\(k): \(v)\r\n" }
+        let head = "HTTP/1.1 \(status) X\r\nContent-Type: \(contentType)\r\nContent-Length: \(promised)\r\n\(extra)Connection: close\r\n\r\n"
         func send() {
             var out = Data(head.utf8)
             out.append(body)

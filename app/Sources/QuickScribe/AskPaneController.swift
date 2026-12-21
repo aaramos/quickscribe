@@ -1,0 +1,301 @@
+import AppKit
+import QuickScribeCore
+import SwiftUI
+
+/// Non-activating floating NSPanel that never steals keyboard focus unless explicitly allowed.
+final class NonActivatingAskPanel: NSPanel {
+    var allowsKeyFocus: Bool = false
+    var onCloseRequested: (() -> Void)?
+    var onMinimizeRequested: (() -> Void)?
+
+    override var canBecomeKey: Bool { allowsKeyFocus }
+    override var canBecomeMain: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        allowsKeyFocus = true
+        makeKey()
+        super.mouseDown(with: event)
+    }
+
+    override func performClose(_ sender: Any?) {
+        if let onCloseRequested {
+            onCloseRequested()
+        } else {
+            super.performClose(sender)
+        }
+    }
+
+    override func performMiniaturize(_ sender: Any?) {
+        if let onMinimizeRequested {
+            onMinimizeRequested()
+        } else {
+            super.performMiniaturize(sender)
+        }
+    }
+
+    override func miniaturize(_ sender: Any?) {
+        if let onMinimizeRequested {
+            onMinimizeRequested()
+        } else {
+            super.miniaturize(sender)
+        }
+    }
+}
+
+/// Manages the floating Ask panels: a borderless corner pill and a native resizable/movable macOS widget window.
+@MainActor
+final class AskPaneController: NSObject, NSWindowDelegate {
+    private let controller: AskController
+    private let pillPanel: NonActivatingAskPanel
+    private let pillHostingView: NSHostingView<AskPillRootView>
+    private let panePanel: NonActivatingAskPanel
+    private let paneHostingView: NSHostingView<AskPaneRootView>
+    private var localKeyMonitor: Any?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var lastWindowState: AskWindowState = .hidden
+
+    private static let paneFrameKey = "ask.pane.frame.v1"
+    private static let defaultPaneSize = NSSize(width: 580, height: 540)
+    private static let defaultConfirmSize = NSSize(width: 580, height: 440)
+    private static let defaultErrorSize = NSSize(width: 480, height: 230)
+    private static let cornerInset: CGFloat = 18
+
+    init(controller: AskController) {
+        self.controller = controller
+
+        self.pillPanel = NonActivatingAskPanel(
+            contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 48)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.pillHostingView = NSHostingView(rootView: AskPillRootView(controller: controller))
+
+        self.panePanel = NonActivatingAskPanel(
+            contentRect: NSRect(origin: .zero, size: Self.defaultPaneSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.paneHostingView = NSHostingView(rootView: AskPaneRootView(
+            controller: controller,
+            onRequestFocus: {},
+            onBeginDrag: {}
+        ))
+        super.init()
+
+        paneHostingView.rootView = AskPaneRootView(
+            controller: controller,
+            onRequestFocus: { [weak self] in self?.focusPane() },
+            onBeginDrag: {}
+        )
+
+        pillPanel.appearance = nil
+        pillPanel.isFloatingPanel = true
+        pillPanel.level = .floating
+        pillPanel.hidesOnDeactivate = false
+        pillPanel.isOpaque = false
+        pillPanel.backgroundColor = .clear
+        pillPanel.hasShadow = true
+        pillPanel.isMovableByWindowBackground = false
+        pillPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        pillPanel.contentView = pillHostingView
+
+        panePanel.appearance = nil
+        panePanel.title = "QuickScribe Ask"
+        panePanel.titlebarAppearsTransparent = true
+        panePanel.titleVisibility = .hidden
+        panePanel.isFloatingPanel = true
+        panePanel.level = .floating
+        panePanel.hidesOnDeactivate = false
+        panePanel.isOpaque = false
+        panePanel.backgroundColor = .clear
+        panePanel.hasShadow = true
+        panePanel.isMovable = true
+        panePanel.isMovableByWindowBackground = true
+        panePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panePanel.minSize = NSSize(width: 440, height: 320)
+        panePanel.maxSize = NSSize(width: 1200, height: 1000)
+        panePanel.contentView = paneHostingView
+        panePanel.delegate = self
+        panePanel.onCloseRequested = { [weak self] in
+            self?.controller.close()
+        }
+        panePanel.onMinimizeRequested = { [weak self] in
+            self?.handleMinimizeRequest()
+        }
+
+        // Local Esc monitor ONLY: never intercepts Escape in other apps while unfocused.
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 53, self.panePanel.isVisible else { return event }
+            let consumed = MainActor.assumeIsolated {
+                self.controller.handleEscape(paneHasFocus: self.panePanel.isKeyWindow)
+            }
+            return consumed ? nil : event
+        }
+
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.panePanel.invalidateShadow()
+                self.pillPanel.invalidateShadow()
+                self.paneHostingView.needsDisplay = true
+                self.pillHostingView.needsDisplay = true
+            }
+        }
+
+        controller.onStateChanged = { [weak self] newState in
+            self?.apply(state: newState)
+        }
+    }
+
+    deinit {
+        appearanceObservation?.invalidate()
+        if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
+    }
+
+    private func focusPane() {
+        panePanel.allowsKeyFocus = true
+        panePanel.makeKeyAndOrderFront(nil)
+    }
+
+    private func handleMinimizeRequest() {
+        switch controller.model.state {
+        case .streaming, .done:
+            controller.minimize()
+        default:
+            break
+        }
+    }
+
+    private func currentScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+            ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func apply(state: AskWindowState) {
+        let previousState = lastWindowState
+        lastWindowState = state
+        guard let screen = currentScreen() else { return }
+        let visible = screen.visibleFrame
+
+        switch state {
+        case .hidden:
+            panePanel.allowsKeyFocus = false
+            panePanel.orderOut(nil)
+            pillPanel.orderOut(nil)
+
+        case .pill:
+            panePanel.orderOut(nil)
+            let size = NSSize(width: 190, height: 48)
+            let origin = pillOrigin(in: visible, size: size, corner: controller.settings.pillCorner)
+            pillPanel.setFrame(NSRect(origin: origin, size: size), display: true)
+            pillPanel.orderFrontRegardless()
+
+        case .confirming:
+            pillPanel.orderOut(nil)
+            panePanel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+            panePanel.standardWindowButton(.zoomButton)?.isEnabled = true
+            let wasConfirming: Bool
+            if case .confirming = previousState { wasConfirming = true } else { wasConfirming = false }
+            if !wasConfirming || !panePanel.isVisible {
+                let size = Self.defaultConfirmSize
+                let origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2 + 40)
+                panePanel.setFrame(clamped(NSRect(origin: origin, size: size), within: visible), display: true)
+            }
+            panePanel.allowsKeyFocus = true
+            NSApp.activate(ignoringOtherApps: false)
+            panePanel.makeKeyAndOrderFront(nil)
+
+        case .streaming, .done:
+            pillPanel.orderOut(nil)
+            panePanel.standardWindowButton(.miniaturizeButton)?.isEnabled = true
+            panePanel.standardWindowButton(.zoomButton)?.isEnabled = true
+            let wasConversation = (previousState == .streaming || previousState == .done)
+            if !wasConversation || !panePanel.isVisible {
+                if !panePanel.isKeyWindow {
+                    panePanel.allowsKeyFocus = false
+                }
+                let target = restoredPaneFrame(in: visible)
+                panePanel.setFrame(target, display: true)
+                panePanel.orderFrontRegardless()
+            }
+
+        case .error:
+            pillPanel.orderOut(nil)
+            panePanel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+            panePanel.standardWindowButton(.zoomButton)?.isEnabled = false
+            let wasError: Bool
+            if case .error = previousState { wasError = true } else { wasError = false }
+            if !wasError || !panePanel.isVisible {
+                let size = Self.defaultErrorSize
+                let origin = NSPoint(
+                    x: visible.maxX - size.width - Self.cornerInset,
+                    y: visible.maxY - size.height - Self.cornerInset
+                )
+                panePanel.allowsKeyFocus = false
+                panePanel.setFrame(clamped(NSRect(origin: origin, size: size), within: visible), display: true)
+                panePanel.orderFrontRegardless()
+            }
+        }
+    }
+
+    private func pillOrigin(in visible: NSRect, size: NSSize, corner: PillCorner) -> NSPoint {
+        switch corner {
+        case .topRight:
+            return NSPoint(x: visible.maxX - size.width - Self.cornerInset, y: visible.maxY - size.height - 10)
+        case .topLeft:
+            return NSPoint(x: visible.minX + Self.cornerInset, y: visible.maxY - size.height - 10)
+        case .bottomRight:
+            return NSPoint(x: visible.maxX - size.width - Self.cornerInset, y: visible.minY + Self.cornerInset)
+        case .bottomLeft:
+            return NSPoint(x: visible.minX + Self.cornerInset, y: visible.minY + Self.cornerInset)
+        }
+    }
+
+    private func restoredPaneFrame(in visible: NSRect) -> NSRect {
+        if let saved = UserDefaults.standard.string(forKey: Self.paneFrameKey) {
+            let rect = NSRectFromString(saved)
+            if rect.width >= 440 && rect.height >= 320 {
+                return clamped(rect, within: visible)
+            }
+        }
+        let origin = NSPoint(
+            x: visible.maxX - Self.defaultPaneSize.width - Self.cornerInset,
+            y: visible.maxY - Self.defaultPaneSize.height - Self.cornerInset
+        )
+        return clamped(NSRect(origin: origin, size: Self.defaultPaneSize), within: visible)
+    }
+
+    private func clamped(_ rect: NSRect, within visible: NSRect) -> NSRect {
+        var r = rect
+        r.size.width = min(max(r.size.width, 440), visible.width - 20)
+        r.size.height = min(max(r.size.height, 320), visible.height - 20)
+        r.origin.x = min(max(r.origin.x, visible.minX + 10), visible.maxX - r.size.width - 10)
+        r.origin.y = min(max(r.origin.y, visible.minY + 10), visible.maxY - r.size.height - 10)
+        return r
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        controller.close()
+        return false
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        savePaneFrameIfExpanded()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        savePaneFrameIfExpanded()
+    }
+
+    private func savePaneFrameIfExpanded() {
+        switch controller.model.state {
+        case .streaming, .done:
+            UserDefaults.standard.set(NSStringFromRect(panePanel.frame), forKey: Self.paneFrameKey)
+        default:
+            break
+        }
+    }
+}

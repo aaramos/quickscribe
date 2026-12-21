@@ -19,7 +19,15 @@ extension SessionController {
 
     func showWords(_ words: String, generation gen: Int) {
         guard generation == gen, mode != .idle, !words.isEmpty else { return }
-        pill(.recording(mode: RefineMode.title(forProfile: profile), words: words))
+        lastLiveWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch captureOwner {
+        case .ask(let review):
+            pill(.recording(mode: review ? "Review Ask" : "Quick Ask",
+                            words: words,
+                            kind: review ? .reviewAsk : .quickAsk))
+        case .dictate, .none:
+            pill(.recording(mode: RefineMode.title(forProfile: profile), words: words, kind: .dictate))
+        }
     }
 
     func transcriptionFailed(_ error: Error, generation gen: Int) {
@@ -31,12 +39,40 @@ extension SessionController {
     func resolveFinalText(_ transcript: String, generation gen: Int) {
         guard generation == gen else { return }
         var raw = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let liveFallback = lastLiveWords
+        lastLiveWords = ""
         // A mic that never rose above the floor heard nothing, so anything the
         // recognizer made of that noise must not be inserted. A service that
         // says every segment was not speech has heard nothing too, even when
         // the room was loud enough to clear the floor: a fan, traffic.
         let heardNothing = silentSessionOverride ?? capture.sessionWasFullySilent
         let serviceSaidNoSpeech = serviceHeardNoSpeech
+        let owner = captureOwner
+        if case .ask(let review) = owner {
+            captureOwner = .none
+            let hadLiveWords = !liveFallback.isEmpty
+            if serviceSaidNoSpeech && hadLiveWords {
+                NSLog("QuickScribe Ask: service flagged no speech, recovering live words (\(liveFallback.count) chars)")
+                raw = liveFallback
+            } else if raw.isEmpty && hadLiveWords {
+                NSLog("QuickScribe Ask: final transcript empty, recovering live words (\(liveFallback.count) chars)")
+                raw = liveFallback
+            }
+            if raw.isEmpty || ((heardNothing || serviceSaidNoSpeech) && !hadLiveWords) {
+                NSLog("QuickScribe Ask: rejected utterance (heardNothing=\(heardNothing), serviceSaidNoSpeech=\(serviceSaidNoSpeech), rawLen=\(raw.count), liveLen=\(liveFallback.count))")
+                serviceHeardNoSpeech = false
+                pendingNotice = nil
+                pill(.error("Didn't catch that"), autoHideAfter: 2.0)
+                onAskEmpty?()
+                return
+            }
+            serviceHeardNoSpeech = false
+            pendingNotice = nil
+            pill(.hidden)
+            onAskTranscript?(raw, review)
+            return
+        }
+        captureOwner = .none
         if heardNothing || serviceSaidNoSpeech || raw.isEmpty {
             serviceHeardNoSpeech = false   // spent with this session, whatever it said
             // A notice set for this session (the length limit) explains the

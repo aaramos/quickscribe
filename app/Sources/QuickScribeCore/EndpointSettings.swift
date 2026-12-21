@@ -25,12 +25,16 @@ public enum MemorySecrets {
 /// Keychain-backed key storage (Apple's Security framework, generic password).
 public final class KeychainSecrets: SecretStoring {
     private let service: String
-    public init(service: String) { self.service = service }
+    private let account: String
+    public init(service: String, account: String = "api-key") {
+        self.service = service
+        self.account = account
+    }
 
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
-         kSecAttrAccount as String: "api-key"]
+         kSecAttrAccount as String: account]
     }
 
     /// An empty or blank value means "no key": it clears the entry instead of
@@ -134,10 +138,12 @@ public struct EndpointSettings: Equatable, Sendable {
     public static func isLocal(host: String) -> Bool {
         let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))   // URL.host wraps IPv6 in brackets
         if h == "localhost" || h.hasSuffix(".local") { return true }
+        if h.hasSuffix(".ts.net") && h.count > ".ts.net".count { return true }
         if h == "::1" || h.hasPrefix("fe80:") { return true }   // loopback and link-local IPv6
         guard let octets = ipv4Octets(h) else { return false }
         switch (octets[0], octets[1]) {
         case (127, _), (10, _): return true
+        case (100, let b): return (64...127).contains(b)   // Tailscale CGNAT 100.64.0.0/10
         case (172, let b): return (16...31).contains(b)
         case (192, 168): return true
         case (169, 254): return true

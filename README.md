@@ -40,7 +40,23 @@ To build the installer yourself, run `app/make_installer.sh`.
   a clear, complete prompt in place of your words. It never answers the request itself.
   It writes more than a cleanup does, so it may take a few seconds longer.
 - Hold **⌃⌘⇧** to Rewrite one dictation.
-- Edit each mode's instructions in **Settings…**, and try them on sample text there.
+- Edit each mode's instructions (including **Rewrite**) in **Settings…**, and try them on sample text there.
+
+## Ask Mode (optional)
+
+QuickScribe 2.3 adds an opt-in **Ask Mode** (off by default) for talking directly to your own local, Tailscale, or HTTPS cloud OpenAI-compatible AI server—with answers streamed into a movable, resizable floating macOS widget window.
+
+- **Quick Ask:** Hold **Control + Option (⌃⌥)**, speak, and release to polish your request and stream the answer right away.
+- **Review Ask:** Hold **Control + Option + Shift (⌃⌥⇧)**, speak, and release to review, edit, or add attachments before sending.
+- **Multi-turn conversations:** Follow-up questions (typed or spoken) stay right inside the open window with full session context until you close it.
+- **Adaptive Light & Dark Mode:** Follows your Mac's current appearance live.
+- **Minimalist Thinking trace:** Shows a quiet live preview while the model reasons, then folds cleanly into a single expandable summary row once the answer begins.
+- **Multiple AI servers & Tailscale:** Switch manually between named servers (this Mac, Tailscale `100.64.x.x` / `*.ts.net`, or HTTPS cloud endpoints) without ever silently falling back to the cloud. All API keys stay in macOS Keychain.
+- **MCP tools & Time/Location:** Connect Streamable HTTP MCP tool servers (such as Web Search or Weather) and optionally share current time and location for local questions.
+- **Response telemetry:** Shows a compact speed, token, and timing summary beneath each completed answer (with hover breakdown).
+- **Files & vision:** Attach or drag in images and text files; vision-capable models are detected automatically.
+
+Turn Ask Mode on under **Ask Settings…** in the menu bar.
 
 ## Updating
 

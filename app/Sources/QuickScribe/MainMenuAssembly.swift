@@ -20,6 +20,11 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         /// service no longer lists.
         var speechModel: String
         var cleanupModel: String
+        var askEnabled: Bool = false
+        var askQuickShortcutLabel: String = ModifierChord.ctrlOption.plainLabel
+        var askServerName: String? = nil
+        var askServers: [(id: UUID, name: String)] = []
+        var askActiveServerID: UUID? = nil
         /// The release carries an archive this copy can install over itself.
         var updateInstallable = false
         /// An install is downloading or checking right now.
@@ -41,6 +46,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         // lands mid-read rebuilds on close instead of under the reader.
         var menuDidOpen: () -> Void
         var menuDidClose: () -> Void
+        var openAskSettings: (() -> Void)? = nil
+        var selectAskServer: ((UUID) -> Void)? = nil
         /// Download, check and install the announced release, then relaunch.
         var installUpdate: () -> Void = {}
         /// The About panel: name, version, build.
@@ -89,6 +96,36 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                                apple: state.snapshot.cleanupIsApple,
                                chosen: state.cleanupModel,
                                route: state.snapshot.cleanup))
+
+        if state.askEnabled {
+            menu.addItem(.separator())
+            let askHint = NSMenuItem(title: "Hold \(state.askQuickShortcutLabel) for Quick Ask",
+                                     action: nil, keyEquivalent: "")
+            askHint.isEnabled = false
+            menu.addItem(askHint)
+            let serverTitle = state.askServerName.map { "Ask Server: \(MainMenuBuilder.shortened($0))" } ?? "Ask Server: None"
+            let askItem = NSMenuItem(title: serverTitle, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: "Ask Server")
+            if state.askServers.isEmpty {
+                let empty = NSMenuItem(title: "No servers added yet", action: nil, keyEquivalent: "")
+                empty.isEnabled = false
+                sub.addItem(empty)
+            } else {
+                for server in state.askServers {
+                    let sItem = NSMenuItem(title: server.name, action: #selector(askServerTapped(_:)), keyEquivalent: "")
+                    sItem.target = self
+                    sItem.representedObject = server.id.uuidString
+                    sItem.state = state.askActiveServerID == server.id ? .on : .off
+                    sub.addItem(sItem)
+                }
+            }
+            askItem.submenu = sub
+            menu.addItem(askItem)
+
+            let askSettings = NSMenuItem(title: "Ask Settings…", action: #selector(askSettingsTapped), keyEquivalent: "")
+            askSettings.target = self
+            menu.addItem(askSettings)
+        }
 
         for item in Self.updateItems(state) {
             item.target = self
@@ -304,4 +341,9 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         ]
     }
     @objc private func settingsTapped() { actions?.showSettings() }
+    @objc private func askSettingsTapped() { actions?.openAskSettings?() }
+    @objc private func askServerTapped(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        actions?.selectAskServer?(id)
+    }
 }

@@ -74,9 +74,19 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <string>${APP_NAME} pastes dictated text into the app you are using.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>${APP_NAME} reaches the speech and cleanup service you set in Settings, which may live on this Mac or your local network.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>${APP_NAME} uses your location when you ask location-aware questions like local weather or time.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key> <true/>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>ts.net</key>
+            <dict>
+                <key>NSIncludesSubdomains</key> <true/>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key> <true/>
+            </dict>
+        </dict>
     </dict>
 </dict>
 </plist>
@@ -96,6 +106,7 @@ cat > "$ENT_FILE" <<ENT
     <key>com.apple.security.device.audio-input</key> <true/>
     <key>com.apple.security.automation.apple-events</key> <true/>
     <key>com.apple.security.network.client</key> <true/>
+    <key>com.apple.security.personal-information.location</key> <true/>
 </dict>
 </plist>
 ENT

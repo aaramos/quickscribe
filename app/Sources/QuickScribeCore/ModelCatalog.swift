@@ -10,6 +10,13 @@ public struct ModelEntry: Equatable, Sendable {
         self.id = id
         self.modelType = modelType
     }
+
+    /// Automatic vision capability check driven by `model_type == "vlm"`,
+    /// with an optional manual override from Settings.
+    public func isVisionCapable(override: Bool? = nil) -> Bool {
+        if let override { return override }
+        return modelType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "vlm"
+    }
 }
 
 /// Which models the menu offers for speech and for cleanup, and which it
