@@ -28,6 +28,8 @@ final class HotkeyBlockTests: XCTestCase {
         XCTAssertEqual(name(27, 2), "Device Control and Data Access")
         XCTAssertEqual(name(27, 3), "System & App Protection Override")
         XCTAssertEqual(name(28, 0), "System & App Protection Override")
+        XCTAssertFalse(HotkeyBlock.offersChosenApps(on: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)))
+        XCTAssertTrue(HotkeyBlock.offersChosenApps(on: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)))
     }
 
     func testEachPermissionOpensItsOwnPage() {

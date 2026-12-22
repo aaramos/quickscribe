@@ -131,24 +131,27 @@ final class SetupTests: XCTestCase {
             ("4-try", .allowed, .ready, { $0.cleanupProblem = "Turn on Apple Intelligence in System Settings to use cleanup." }),
             ("4-done", .allowed, .ready, { $0.received("Hello, this is my first dictation.") }),
         ]
-        for (name, mic, hotkeys, prepare) in pages {
+        let systems = [OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0),
+                       OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)]
+        for system in systems { for (page, mic, hotkeys, prepare) in pages {
+            let name = "\(page)-27.\(system.minorVersion)"
             let app = FakeApp(mic, hotkeys)
             let model = SetupModel(actions: app.actions)
             prepare(model)
-            let host = NSHostingView(rootView: SetupView(model: model).background(Color(nsColor: .windowBackgroundColor)))
+            let host = NSHostingView(rootView: SetupView(model: model, system: system).background(Color(nsColor: .windowBackgroundColor)))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: SetupView.size), styleMask: [.titled],
                                   backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             host.layoutSubtreeIfNeeded()
-            let page = NSHostingView(rootView: SetupView(model: model).currentPage.frame(width: SetupView.size.width))
-            XCTAssertLessThanOrEqual(page.fittingSize.height, SetupView.size.height - SetupView.footerHeight - 1, name)
-            XCTAssertGreaterThan(page.fittingSize.height, 150, name)
+            let natural = NSHostingView(rootView: SetupView(model: model, system: system).currentPage.frame(width: SetupView.size.width))
+            XCTAssertLessThanOrEqual(natural.fittingSize.height, SetupView.size.height - SetupView.footerHeight - 1, name)
+            XCTAssertGreaterThan(natural.fittingSize.height, 150, name)
             guard let folder = ProcessInfo.processInfo.environment["QS_SETUP_SHOTS"],
                   let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
             host.cacheDisplay(in: host.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?
                 .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
-        }
+        } }
     }
 }

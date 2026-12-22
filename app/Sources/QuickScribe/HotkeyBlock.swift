@@ -53,8 +53,13 @@ enum HotkeyBlock: Equatable {
     /// renamed it, and 27.3 renamed it again; 27.3 also has a separate page called
     /// Accessibility, which is only for assistive apps.
     static func accessibilityName(on version: OperatingSystemVersion) -> String {
+        offersChosenApps(on: version) ? "System & App Protection Override" : "Device Control and Data Access"
+    }
+
+    /// From 27.3 that page can allow an app everywhere or only in chosen apps, so it
+    /// takes more than one switch. QuickScribe types in any app, so it needs everywhere.
+    static func offersChosenApps(on version: OperatingSystemVersion) -> Bool {
         (version.majorVersion, version.minorVersion) >= (27, 3)
-            ? "System & App Protection Override" : "Device Control and Data Access"
     }
 
     static let accessibilityName = accessibilityName(on: ProcessInfo.processInfo.operatingSystemVersion)

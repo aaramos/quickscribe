@@ -76,6 +76,7 @@ struct SetupView: View {
     static let footerHeight: CGFloat = 56
 
     @ObservedObject var model: SetupModel
+    var system = ProcessInfo.processInfo.operatingSystemVersion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -145,11 +146,12 @@ struct SetupView: View {
             }
         case .blocked(.accessibility):
             page(symbol: "keyboard", title: "Turn on the hotkey",
-                 text: "Turn on \(AppInfo.displayName) under \(HotkeyBlock.accessibilityName), so it can notice the hotkey and type for you. macOS leaves this switch to you.") {
-                permission(.accessibility, button: "Open Settings")
+                 text: "Allow \(AppInfo.displayName) under \(HotkeyBlock.accessibilityName(on: system)), so it can notice the hotkey and type for you.") {
+                permission(.accessibility, button: "Open Settings",
+                           choice: HotkeyBlock.offersChosenApps(on: system) ? Self.everywhere : nil)
             }
         case .blocked(.inputMonitoring):
-            page(symbol: "keyboard", title: "One more switch",
+            page(symbol: "keyboard", title: "One more permission",
                  text: "Turn on \(AppInfo.displayName) under Input Monitoring too. The hotkey stays off without it.") {
                 permission(.inputMonitoring, button: "Open Settings")
             }
@@ -211,26 +213,36 @@ struct SetupView: View {
         }
     }
 
-    @ViewBuilder private func permission(_ block: HotkeyBlock, button: String) -> some View {
-        // A picture of the switch to look for, not a control.
+    /// What macOS 27.3 calls full access, in its own words.
+    static let everywhere = "Control your entire Mac and all apps"
+
+    /// `choice` is the option to pick where the page has more than a switch.
+    @ViewBuilder private func permission(_ block: HotkeyBlock, button: String, choice: String? = nil) -> some View {
+        // A picture of what to look for, not a control.
         HStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 24, height: 24)
-            Text(AppInfo.displayName)
-            Spacer()
-            Capsule().fill(Color.accentColor)
-                .frame(width: 34, height: 20)
-                .overlay(alignment: .trailing) { Circle().fill(.white).padding(2) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AppInfo.displayName)
+                if let choice { Text(choice).font(.callout).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            if choice == nil {
+                Capsule().fill(Color.accentColor)
+                    .frame(width: 34, height: 20)
+                    .overlay(alignment: .trailing) { Circle().fill(.white).padding(2) }
+            }
         }
         .padding(10)
         .frame(width: 280)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("In the list, turn on the switch next to \(AppInfo.displayName)")
+        .accessibilityLabel(choice.map { "For \(AppInfo.displayName), choose \($0)" }
+                            ?? "In the list, turn on the switch next to \(AppInfo.displayName)")
 
         Button(button) { model.open(block) }.controlSize(.large)
 
         if model.visited.contains(block) {
-            hint("Already on? Select \(AppInfo.displayName) in the list, remove it with the minus button, then add it again.")
+            hint("Already allowed? Select \(AppInfo.displayName) in the list, remove it with the minus button, then add it again.")
         }
     }
 

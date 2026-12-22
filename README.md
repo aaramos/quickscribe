@@ -33,7 +33,7 @@ route can point at your own OpenAI-compatible service instead (see below).
    while it does not apply, usually after an older copy of the app. If it says to allow
    Input Monitoring, turn QuickScribe on there too: macOS keeps the hotkeys off while that
    is refused, even with the other permission on.
-4. Look for the icon in the menu bar. There's no window.
+4. Look for the icon in the menu bar. After setup there's no window.
 
 To build the installer yourself, run `app/make_installer.sh`.
 
