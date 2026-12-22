@@ -44,7 +44,7 @@ public enum AskLLMError: Error, Equatable, Sendable {
         case .notFound(let path): return "Could not find \(path) on this server. Check that the address includes /v1."
         case .contextLengthExceeded: return "This conversation exceeded the model's context limit. Start a new chat with your latest prompt carried over."
         case .serverError(_, let msg): return msg ?? "The server could not finish this request. Your prompt is safely saved."
-        case .timedOut: return "No response within the timeout window. Your prompt is safely saved."
+        case .timedOut: return "No reply within the time limit. You can raise it in Ask Settings. Your prompt is saved."
         case .invalidReply: return "The server answered in a format QuickScribe could not read."
         case .emptyReply: return "The model finished without writing any visible text."
         case .streamInterrupted: return "The connection dropped mid-answer. You can retry cleanly."
@@ -651,7 +651,7 @@ public struct AskLLMClient: Sendable {
         model: String,
         messages: [AskChatMessage],
         thinking: ThinkingLevel,
-        firstSignalTimeout: TimeInterval = 20,
+        firstSignalTimeout: TimeInterval = AskSettings.defaultFirstTokenTimeout,
         onEvent: @escaping @Sendable (AskStreamEvent) -> Void
     ) async throws -> String {
         try await streamChatTurn(
@@ -674,7 +674,7 @@ public struct AskLLMClient: Sendable {
         thinking: ThinkingLevel,
         tools: [MCPToolDefinition] = [],
         toolChoice: String = "auto",
-        firstSignalTimeout: TimeInterval = 20,
+        firstSignalTimeout: TimeInterval = AskSettings.defaultFirstTokenTimeout,
         onEvent: @escaping @Sendable (AskStreamEvent) -> Void
     ) async throws -> AskStreamResult {
         guard profile.isConfigured else { throw AskLLMError.noServer }
@@ -874,7 +874,8 @@ public struct AskLLMClient: Sendable {
     ) async throws -> AskStreamResult {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 60 * 10   // patient overall socket limit while streaming/thinking
+        // Patient socket limit while streaming/thinking; never shorter than the first-reply wait.
+        req.timeoutInterval = max(60 * 10, firstSignalTimeout + 60)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let apiKey, !apiKey.isEmpty {
             req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")

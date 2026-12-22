@@ -170,15 +170,33 @@ private struct AskSettingsView: View {
                     Text("Polish timeout: \(Int(draft.polishTimeoutSeconds))s")
                 }
 
-                Stepper(value: Binding(
-                    get: { Int(draft.firstTokenTimeoutSeconds) },
-                    set: { draft.firstTokenTimeoutSeconds = Double($0); commit() }
-                ), in: 5...60) {
-                    Text("First response timeout: \(Int(draft.firstTokenTimeoutSeconds))s")
+                Picker("Wait for first reply:", selection: Binding(
+                    get: { draft.firstTokenTimeoutSeconds },
+                    set: { draft.firstTokenTimeoutSeconds = $0; commit() }
+                )) {
+                    ForEach(Self.timeoutChoices(including: draft.firstTokenTimeoutSeconds), id: \.self) { seconds in
+                        Text(Self.timeoutLabel(seconds)).tag(seconds)
+                    }
                 }
+                .fixedSize()
             }
             .font(.system(size: 12.5))
+
+            Text("Local models read web results before they answer, which can take a minute or more. Raise this if answers time out.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
+    }
+
+    /// The standard waits, plus the saved one when it is something else.
+    static func timeoutChoices(including current: Double) -> [Double] {
+        Array(Set(AskSettings.firstTokenTimeoutChoices + [current])).sorted()
+    }
+
+    static func timeoutLabel(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        guard s >= 60, s % 60 == 0 else { return "\(s) seconds" }
+        return s == 60 ? "1 minute" : "\(s / 60) minutes"
     }
 
     // MARK: - Time & Location

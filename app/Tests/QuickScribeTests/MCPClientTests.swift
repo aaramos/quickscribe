@@ -328,6 +328,18 @@ final class MCPClientTests: XCTestCase {
         XCTAssertEqual(store.load(), loaded)
     }
 
+    func testTheOldTimeoutDefaultIsRaisedOnceAndChosenTimeoutsStick() {
+        let store = AskSettingsStore(defaults: defaults, secrets: secrets)
+        XCTAssertEqual(store.load().firstTokenTimeoutSeconds, 180)
+        for (saved, expected) in [(20.0, 180.0), (45, 45)] {
+            store.save(AskSettings(firstTokenTimeoutSeconds: saved, timeoutDefaultsVersion: 0))
+            XCTAssertEqual(store.load().firstTokenTimeoutSeconds, expected)
+        }
+        // Someone who picks 20 after the change keeps it.
+        store.save(AskSettings(firstTokenTimeoutSeconds: 20))
+        XCTAssertEqual(store.load().firstTokenTimeoutSeconds, 20)
+    }
+
     @MainActor
     func testLocationIsLookedUpOnlyWithAskAndSharingBothOn() async throws {
         for (enabled, share, expected) in [(false, true, 0), (true, false, 0), (true, true, 1)] {
