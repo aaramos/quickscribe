@@ -94,12 +94,12 @@ final class InsertionTargetTests: XCTestCase {
     }
 
     func testTheOtherHotkeyNoticesFitThePill() {
-        for block in [HotkeyBlock.inputMonitoring, .needsRelaunch] {
-            let text = NSAttributedString(string: block.notice, attributes: [
+        for notice in [HotkeyBlock.inputMonitoring.notice, HotkeyBlock.needsRelaunch.notice, HotkeyBlock.insertFailedNotice] {
+            let text = NSAttributedString(string: notice, attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
             ])
-            XCTAssertLessThanOrEqual(text.size().width, OverlayController.messageTextBudget, block.notice)
-            XCTAssertFalse(block.notice.contains("—"), "no em dashes in on-screen text")
+            XCTAssertLessThanOrEqual(text.size().width, OverlayController.messageTextBudget, notice)
+            XCTAssertFalse(notice.contains("—"), "no em dashes in on-screen text")
         }
         XCTAssertTrue(HotkeyBlock.inputMonitoring.notice.contains("Input Monitoring"))
     }

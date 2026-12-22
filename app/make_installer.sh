@@ -50,8 +50,10 @@ What it needs, before you start:
 
 1. Drag ${APP_NAME} to Applications.
 ${FIRST_OPEN}
-3. Grant Microphone and Accessibility when asked. On macOS 27, Accessibility lives
-   under System Settings > Device Control and Data Access. Then quit and reopen the app.
+3. Grant Microphone when asked. Then, in System Settings > Privacy & Security, turn on
+   ${APP_NAME} under System & App Protection Override (macOS 27.3 and later) or Device
+   Control and Data Access (27.0 to 27.2). Allow Input Monitoring too if asked. Then
+   quit and reopen the app. It does not need Full Disk Access.
     If the menu bar says hotkeys are off but ${APP_NAME} already looks switched on there,
     remove it with the minus button and add it again.
 4. Look for the icon in the menu bar. There is no window. Hold control-command to talk,
@@ -68,7 +70,7 @@ and the release page opens: then quit the app, download the new disk image, drag
 to Applications to replace the old one, and reopen. Coming from version 1.0, the old app is named QuickScribe Native,
 not ${APP_NAME}: after installing this version, quit QuickScribe Native and drag it to
 the Trash, or you will have both apps. ${SIGNATURE_LINE}
-so an update is the same app to macOS. macOS may still ask for Microphone and Accessibility after an update:
+so an update is the same app to macOS. macOS may still ask for permissions after an update:
 switch them back on if the hotkeys stop working. If a switch already looks on but the
 hotkeys are dead, remove ${APP_NAME} from that list with the minus button and add it
 again. Coming from version 1.0, which had a throwaway signature, expect to

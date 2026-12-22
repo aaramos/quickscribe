@@ -4,10 +4,10 @@ import IOKit.hid
 
 /// Why the hotkeys are off, and what the person can do about it.
 ///
-/// Two permissions can stop the key listener. Accessibility must be on. Input
-/// Monitoring only has to not be refused: Accessibility covers it until macOS
-/// has an explicit no on record, and then the listener stays off even though
-/// Accessibility looks fine.
+/// Two permissions can stop the key listener. The one macOS calls Accessibility in
+/// code must be on; its name in System Settings depends on the version, see
+/// `accessibilityName`. Input Monitoring must not be refused, and some Macs keep the
+/// listener off until it has been granted too.
 enum HotkeyBlock: Equatable {
     case accessibility
     case inputMonitoring
@@ -25,8 +25,39 @@ enum HotkeyBlock: Equatable {
     static func missingPermission() -> HotkeyBlock? {
         missingPermission(
             accessibilityGranted: AXIsProcessTrusted(),
-            inputMonitoringDenied: IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeDenied)
+            inputMonitoringDenied: inputMonitoringAccess == kIOHIDAccessTypeDenied)
     }
+
+    /// What to say once the listener has been tried and did not start. Input Monitoring
+    /// that was never asked for counts as missing here, not as a reason to relaunch.
+    static func afterFailedStart(accessibilityGranted: Bool, inputMonitoringGranted: Bool) -> HotkeyBlock {
+        if !accessibilityGranted { return .accessibility }
+        return inputMonitoringGranted ? .needsRelaunch : .inputMonitoring
+    }
+
+    static func afterFailedStart() -> HotkeyBlock {
+        afterFailedStart(accessibilityGranted: AXIsProcessTrusted(),
+                         inputMonitoringGranted: inputMonitoringAccess == kIOHIDAccessTypeGranted)
+    }
+
+    /// Granted, denied, or unknown when macOS has never been asked.
+    static var inputMonitoringAccess: IOHIDAccessType { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) }
+
+    /// Asks macOS for Input Monitoring, which also puts the app in that list. Off the
+    /// main thread, because macOS may show a prompt.
+    static func requestInputMonitoring() {
+        DispatchQueue.global(qos: .userInitiated).async { _ = CGRequestListenEventAccess() }
+    }
+
+    /// The name in System Settings of what the code calls Accessibility. macOS 27.0
+    /// renamed it, and 27.3 renamed it again; 27.3 also has a separate page called
+    /// Accessibility, which is only for assistive apps.
+    static func accessibilityName(on version: OperatingSystemVersion) -> String {
+        (version.majorVersion, version.minorVersion) >= (27, 3)
+            ? "System & App Protection Override" : "Device Control and Data Access"
+    }
+
+    static let accessibilityName = accessibilityName(on: ProcessInfo.processInfo.operatingSystemVersion)
 
     /// The sentence on the pill. The Accessibility switch can look on while it
     /// does not apply (an older build with the same app id), so that one also
@@ -42,9 +73,12 @@ enum HotkeyBlock: Equatable {
         }
     }
 
+    /// Pasting needs the same permission, so a failed insert names it the same way.
+    static let insertFailedNotice = "Insert failed. Check \(accessibilityName) in Settings."
+
     var menuTitle: String {
         switch self {
-        case .accessibility: return "⚠ Hotkeys off: grant Accessibility"
+        case .accessibility: return "⚠ Hotkeys off: allow \(Self.accessibilityName)"
         case .inputMonitoring: return "⚠ Hotkeys off: allow Input Monitoring"
         case .needsRelaunch: return "⚠ Hotkeys off: quit and reopen QuickScribe"
         }

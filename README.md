@@ -10,9 +10,13 @@ route can point at your own OpenAI-compatible service instead (see below).
 - An Apple Silicon Mac on macOS 27
 - Apple Intelligence turned on, for AI cleanup. Without it, dictation still works, with
   only the basic tidy-up.
-- Microphone and Accessibility permission. Accessibility is what lets the hotkey work
-  anywhere and lets the text paste in. On macOS 27, Accessibility lives under
-  **System Settings > Device Control and Data Access**.
+- Microphone permission.
+- Permission to paste into other apps. Its name in **System Settings > Privacy & Security**
+  is **System & App Protection Override** on macOS 27.3 and later, and **Device Control and
+  Data Access** on 27.0 to 27.2. It is what older versions of macOS called Accessibility.
+  The page called Accessibility on 27.3 is for assistive apps, not QuickScribe.
+- Input Monitoring, if macOS asks for it, so the hotkey works anywhere.
+- Not Full Disk Access. QuickScribe never needs it.
 
 ## Install
 
@@ -22,12 +26,12 @@ route can point at your own OpenAI-compatible service instead (see below).
    Developer ID and notarised by Apple, so there is no Open Anyway step. (Version 2.1.1
    and earlier were not: macOS blocks those the first time, and **Open Anyway** in System
    Settings lets them through.)
-3. Grant Microphone and Accessibility when asked, then quit and reopen the app. If the
+3. Grant the permissions above when asked, then quit and reopen the app. If the
    menu bar says hotkeys are off but QuickScribe already looks switched on in System
    Settings, remove it with the minus button and add it again. A switch can look on
    while it does not apply, usually after an older copy of the app. If it says to allow
    Input Monitoring, turn QuickScribe on there too: macOS keeps the hotkeys off while that
-   is refused, even with Accessibility on.
+   is refused, even with the other permission on.
 4. Look for the icon in the menu bar. There's no window.
 
 To build the installer yourself, run `app/make_installer.sh`.
@@ -81,13 +85,13 @@ Version 2.2 changed the signature from a self-made certificate to an Apple Devel
 A copy on 2.1.1 or earlier accepts only the old signature, so it cannot install 2.2 or
 later by itself: it opens the release page instead. Quit QuickScribe, download the disk
 image, drag the app to Applications to replace the old one, and reopen it, once. macOS
-sees a new signer, so it asks for Microphone and Accessibility again, and for your
+sees a new signer, so it asks for its permissions again, and for your
 password if you saved an API key. From 2.2 on, updates are one click again. A copy you built yourself from source, signed ad-hoc, also gets the release-page
 link only, because there is no steady signature to check a download against.
 
 Coming from version 1.0, the old app is named QuickScribe Native, not
 QuickScribe: after installing this version, quit QuickScribe Native and drag it to the
-Trash, or you will have both apps. After an update macOS may ask for Microphone and Accessibility again; switch
+Trash, or you will have both apps. After an update macOS may ask for permissions again; switch
 them back on if the hotkeys go quiet. If a switch already looks on but the hotkeys are
 dead, remove QuickScribe from that list with the minus button and add it again. Your settings and edited prompts survive the update. From 2.2 on, releases are signed with one Apple Developer ID, so an update is the same app to macOS; coming from v1.0, which had a throwaway signature, means granting permissions again once, whatever the signature. If you saved an API key,
 macOS may ask for your password after an update so QuickScribe can read it: choose

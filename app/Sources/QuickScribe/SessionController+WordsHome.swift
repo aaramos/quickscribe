@@ -254,7 +254,7 @@ extension SessionController {
                 }
             } else {
                 self.pendingNotice = nil   // a failed insert has its own, more urgent news
-                self.pill(.error("Insert failed. Check Accessibility permission."), autoHideAfter: 2.5)
+                self.pill(.error(HotkeyBlock.insertFailedNotice), autoHideAfter: 2.5)
             }
         }
     }

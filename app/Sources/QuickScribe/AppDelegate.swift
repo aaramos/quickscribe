@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import IOKit.hid
 import QuickScribeCore
 
 @MainActor
@@ -284,19 +285,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if missing != self.hotkeyBlock { self.showHotkeyBlock(missing) }
                     return
                 }
-                t.invalidate()
-                NSLog("QuickScribe: hotkey permissions in place")
+                // Already tried without Input Monitoring: wait for it, don't retry.
+                if self.awaitingInputMonitoring,
+                   HotkeyBlock.inputMonitoringAccess != kIOHIDAccessTypeGranted { return }
+                NSLog("QuickScribe: no permission refused, starting hotkeys")
                 if self.session.activate() {
+                    t.invalidate()
                     NSLog("QuickScribe: hotkeys started after grant")
                     self.applyIcon(animated: false, dimmed: self.cleanupDown)
                     self.statusItem.button?.toolTip = self.readyTip
                     self.overlayWarn("Hotkeys live ✓  Hold \(AppInfo.holdLabel) to talk", autoHideAfter: 3)
                     self.rebuildMenu()
                 } else {
-                    // Trusted but tap refused (tccd cache race): force an
-                    // app relaunch so the grant is re-evaluated fresh.
-                    NSLog("QuickScribe: hotkeys did NOT start after grant — relaunch needed")
-                    self.showHotkeyBlock(.needsRelaunch)
+                    let block = HotkeyBlock.afterFailedStart()
+                    if block == .needsRelaunch {
+                        // Trusted but tap refused (tccd cache race): force an
+                        // app relaunch so the grant is re-evaluated fresh.
+                        t.invalidate()
+                        NSLog("QuickScribe: hotkeys did NOT start after grant — relaunch needed")
+                    }
+                    self.awaitingInputMonitoring = block == .inputMonitoring
+                    self.showHotkeyBlock(block)
                 }
             }
         }
@@ -304,20 +313,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What keeps the hotkeys off, as last shown. Only read while they are off.
     private var hotkeyBlock: HotkeyBlock?
+    /// The hotkeys were tried and stayed off with Input Monitoring never granted.
+    private var awaitingInputMonitoring = false
 
-    /// Says what is in the way on the pill and in the menu, and opens its
-    /// settings page the first time it is seen.
+    /// Says what is in the way on the pill and in the menu, and the first time it
+    /// is seen opens its settings page, or lets macOS ask when it never has.
     private func showHotkeyBlock(_ block: HotkeyBlock) {
         NSLog("QuickScribe: hotkeys blocked by \(block)")
         hotkeyBlock = block
         overlayWarn(block.notice)
         rebuildMenu()
-        if openedPermissionPages.insert(block).inserted { openPermissionSettings(block) }
+        guard openedPermissionPages.insert(block).inserted else { return }
+        if block == .inputMonitoring, HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeUnknown {
+            HotkeyBlock.requestInputMonitoring()   // its prompt has its own way to Settings
+        } else {
+            openPermissionSettings(block)
+        }
     }
 
     private var openedPermissionPages: Set<HotkeyBlock> = []
 
     private func openPermissionSettings(_ block: HotkeyBlock) {
+        // Asking is what puts the app in the list, so there is a switch to turn on.
+        if block == .inputMonitoring { HotkeyBlock.requestInputMonitoring() }
         if let url = block.settingsURL { NSWorkspace.shared.open(url) }
     }
 
