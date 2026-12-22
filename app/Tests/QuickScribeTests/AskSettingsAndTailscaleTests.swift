@@ -32,7 +32,7 @@ final class AskSettingsAndTailscaleTests: XCTestCase {
     func testTailscaleAddressesAreTrustedAndFakeHostsRejected() {
         let trusted = [
             "100.64.0.1", "100.100.100.100", "100.127.255.254",
-            "mac-studio.tail1234.ts.net", "studio.ts.net",
+            "my-host.tail1234.ts.net", "my-host.ts.net",
             "127.0.0.1", "localhost", "192.168.1.50", "mini.local",
         ]
         for host in trusted {
@@ -62,7 +62,7 @@ final class AskSettingsAndTailscaleTests: XCTestCase {
     func testMultipleServerProfilesAndKeychainIsolation() throws {
         let store = AskSettingsStore(defaults: defaults, secrets: secrets)
         let mac = AskServerProfile(name: "This Mac", address: "http://127.0.0.1:8000/v1", defaultModel: "local-fast")
-        let studio = AskServerProfile(name: "Mac Studio", address: "http://mac-studio.ts.net:8000/v1", defaultModel: "qwen-27b", defaultThinking: .medium)
+        let studio = AskServerProfile(name: "Mac Studio", address: "http://your-host.ts.net:8000/v1", defaultModel: "qwen-27b", defaultThinking: .medium)
         let cloud = AskServerProfile(name: "Cloud", address: "https://api.example.com/v1", defaultModel: "gpt-mini")
 
         var settings = AskSettings(enabled: true, servers: [mac, studio, cloud], activeServerID: studio.id, activeModel: "qwen-27b")
@@ -155,7 +155,7 @@ final class AskSettingsAndTailscaleTests: XCTestCase {
 
         // User adds two extra servers (Mac Studio + Cloud).
         var updated = synced1
-        let studio = AskServerProfile(name: "Mac Studio", address: "http://mac-studio.ts.net:8000/v1", defaultModel: "qwen-27b")
+        let studio = AskServerProfile(name: "Mac Studio", address: "http://your-host.ts.net:8000/v1", defaultModel: "qwen-27b")
         let cloud = AskServerProfile(name: "Cloud", address: "https://api.example.com/v1", defaultModel: "cloud-model")
         updated.servers.append(contentsOf: [studio, cloud])
         updated.activeServerID = studio.id

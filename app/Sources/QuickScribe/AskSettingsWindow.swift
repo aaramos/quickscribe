@@ -349,7 +349,7 @@ private struct AskSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            TextField("Base URL (e.g. http://mac-studio.ts.net:8000/v1)", text: Binding(
+            TextField("Base URL (e.g. http://your-host.ts.net:8000/v1)", text: Binding(
                 get: { draft.servers[index].address },
                 set: { draft.servers[index].address = $0; commit() }
             ))

@@ -451,7 +451,7 @@ final class OpenAICompatClientTests: XCTestCase {
     }
 
     func testOnlyRealPrivateNumbersAreLocal() {
-        for host in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.86.48", "169.254.1.2", "localhost", "server.local", "::1"] {
+        for host in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.48", "169.254.1.2", "localhost", "server.local", "::1"] {
             XCTAssertTrue(EndpointSettings.isLocal(host: host), host)
         }
         for host in ["172.15.0.1", "172.32.0.1", "8.8.8.8", "1.1.1.1", "256.1.1.1", "10.0.0", "10.0.0.1.2", "10.0.0.-1", "010.0.0.1", "10.0.0.999", "evil.com"] {
