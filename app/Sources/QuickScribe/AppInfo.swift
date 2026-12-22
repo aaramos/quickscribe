@@ -5,11 +5,19 @@ import QuickScribeCore
 /// Info.plist. The bundle id stays the one from the first release, so people who
 /// installed that one keep their permissions and settings.
 enum AppInfo {
+    #if QUICKSCRIBE_TEST
+    // What build_app.sh makes without a certificate. Its own name and id mean its own
+    // permissions, settings and saved keys, so trying a build never disturbs the real app.
+    static let (displayName, bundleID) = ("QuickScribe Test", "local.quickscribe.test")
+    static let isTestBuild = true
+    #else
     static let displayName = "QuickScribe"
     static let bundleID = "local.quickscribe.native"
+    static let isTestBuild = false
+    #endif
 
     /// The only version number. build_app.sh reads it into the app's Info.plist.
-    static let version = "2.5.0"
+    static let version = "2.6.0"
 
     /// The build number and source commit build_app.sh stamped into Info.plist.
     /// A copy run outside an app bundle (tests, swift run) has neither.
@@ -47,6 +55,8 @@ enum AppInfo {
 
     /// Both apps share the hotkey, so running them together would paste twice.
     static let originalBundleID = "local.quickscribe"
+    /// A test build stands aside for the real app too.
+    static let rivals = [originalBundleID] + (isTestBuild ? ["local.quickscribe.native"] : [])
 
     static var dataFolder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

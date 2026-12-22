@@ -97,20 +97,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         wireSetup()
-        if setupMemory.opensAtLaunch(setupStatus()) {
-            // Setup asks for each permission when the person gets to it.
+        // Launch asks for nothing itself. Setup does, one thing per click.
+        let status = setupStatus()
+        setupMemory.noteWorking(status)
+        if setupMemory.opensAtLaunch(status) {
+            let returning = setupMemory.isReturning
             setupMemory.progress = .open
-            setupWindow.show()
-            startReadinessMonitor()
-            ensureHotkeyPermissions()
-        } else {
-            requestMic { [weak self] in
-                guard let self = self else { return }
-                self.startReadinessMonitor()
-                self.ensureHotkeyPermissions()
-            }
+            setupWindow.show(returning: returning)
         }
-        startUpdateChecks()
+        startReadinessMonitor()
+        ensureHotkeyPermissions()
+        if !AppInfo.isTestBuild { startUpdateChecks() }
     }
 
     // MARK: - Update notice and install
@@ -265,16 +262,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Accessibility can NEVER prompt (tccd: "Service kTCCServiceAccessibility
     /// does not allow prompting") — AXIsProcessTrustedWithOptions shows no
     /// dialog, it only registers the app in the settings list. Old code
-    /// assumed a dialog and silently activated a dead tap. Now: open the
-    /// page for whichever permission is in the way ONCE, poll, and show honest
-    /// state throughout (icon + overlay).
+    /// assumed a dialog and silently activated a dead tap. Now: poll, and show honest
+    /// state throughout (icon + overlay). Setup is what opens a settings page, on a click.
     private func ensureHotkeyPermissions() {
         // Setup logging: a re-granted Accessibility grant once went unconfirmed on
         // screen, so each step leaves a short trace. No personal details.
         NSLog("QuickScribe: accessibility at launch: \(AXIsProcessTrusted() ? "granted" : "not granted")")
-        // While setup is open, nothing is tried until the permissions are in place:
-        // trying without them can make macOS ask about Input Monitoring by itself.
-        if !setupWindow.isOpen || HotkeyBlock.missingPermission() == nil, session.activate() {
+        if session.activate() {
             NSLog("QuickScribe: hotkeys started at launch")
             applyIcon(animated: false, dimmed: cleanupDown)
             statusItem.button?.toolTip = readyTip
@@ -329,27 +323,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The hotkeys were tried and stayed off with Input Monitoring never granted.
     private var awaitingInputMonitoring = false
 
-    /// Says what is in the way on the pill and in the menu, and the first time it
-    /// is seen opens its settings page, or lets macOS ask when it never has.
+    /// Says what is in the way, on the pill and in the menu. Clicking the menu line opens setup.
     private func showHotkeyBlock(_ block: HotkeyBlock) {
         NSLog("QuickScribe: hotkeys blocked by \(block)")
         hotkeyBlock = block
         rebuildMenu()
-        guard !setupWindow.isOpen else { return }   // the window says it, and opens the page on a click
-        overlayWarn(block.notice)
-        guard openedPermissionPages.insert(block).inserted else { return }
-        if block == .inputMonitoring, HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeUnknown {
-            HotkeyBlock.requestInputMonitoring()   // its prompt has its own way to Settings
-        } else {
-            openPermissionSettings(block)
-        }
+        guard !setupWindow.isOpen else { return }   // the window says it
+        overlayWarn(block.notice, autoHideAfter: 6)
     }
 
-    private var openedPermissionPages: Set<HotkeyBlock> = []
-
+    /// One click, one question: macOS's own prompt or the settings page, not both.
     private func openPermissionSettings(_ block: HotkeyBlock) {
-        // Asking is what puts the app in the list, so there is a switch to turn on.
-        if block == .inputMonitoring { HotkeyBlock.requestInputMonitoring() }
+        if block == .inputMonitoring, HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeUnknown {
+            HotkeyBlock.requestInputMonitoring()   // its prompt has its own way to Settings
+            return
+        }
+        if block == .accessibility {
+            // Puts the app in the list, so there is a switch to turn on.
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        }
         if let url = block.settingsURL { NSWorkspace.shared.open(url) }
     }
 
@@ -370,13 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSWorkspace.shared.open(url)
             }
         },
-        openPermissionSettings: { [weak self] block in
-            if block == .accessibility {
-                // Puts the app in the Accessibility list, so there is a switch to turn on.
-                _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-            }
-            self?.openPermissionSettings(block)
-        },
+        openPermissionSettings: { [weak self] block in self?.openPermissionSettings(block) },
         reopenApp: { [weak self] in self?.reopenForSetup() },
         askOffer: { [weak self] in
             guard let self else { return nil }
@@ -390,8 +376,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.askController.updateSettings(ask)
         },
         finish: { [weak self] in
-            self?.setupMemory.progress = .finished
-            self?.setupWindow.close()
+            guard let self else { return }
+            self.setupMemory.closed(self.setupStatus())
+            self.setupWindow.close()
         }))
 
     /// What a start that was tried and failed is waiting for, or nil.
@@ -409,9 +396,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func wireSetup() {
         setupWindow.onClose = { [weak self] in
             guard let self else { return }
-            self.setupMemory.progress = .finished
+            self.setupMemory.closed(self.setupStatus())
             // Closed early: say what is still off, as the app does without setup.
-            if !self.hotkeysLive, let block = self.hotkeyBlock { self.overlayWarn(block.notice) }
+            if !self.hotkeysLive, let block = self.hotkeyBlock { self.overlayWarn(block.notice, autoHideAfter: 6) }
         }
         // The practice dictation goes in the setup window, not through the clipboard.
         session.targetReader = { [weak self] in
@@ -440,21 +427,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func overlayWarn(_ msg: String, autoHideAfter: TimeInterval? = nil) {
         session.showOverlay(.error(msg), autoHide: autoHideAfter)
-    }
-
-    private func requestMic(done: @escaping () -> Void) {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            done()
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .audio) { _ in
-                DispatchQueue.main.async { done() }
-            }
-        default:
-            // Denied previously — mic prompt will NOT re-appear; say so.
-            overlayWarn("Mic denied. Enable it in System Settings → Privacy → Microphone.", autoHideAfter: 5)
-            done()
-        }
     }
 
     // MARK: - Readiness
@@ -506,7 +478,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             askServers: askSettings.choices.map { ($0.id, $0.name) },
             askActiveServerID: askSettings.activeServer?.id,
             updateInstallable: updateInstallable,
-            updateInstalling: updateInstalling)
+            updateInstalling: updateInstalling,
+            keyNeedsApproval: modelStore.keyNeedsApproval)
         statusItem.menu = menuAssembly.build(state)
     }
 
@@ -531,7 +504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.setModelChoice(label: label, apple: false, model: model)
             },
             toggleHandsFree: { [weak self] in self?.session.toggleHandsFree() },
-            openPermissionSettings: { [weak self] block in self?.openPermissionSettings(block) },
+            openPermissionSettings: { [weak self] _ in self?.setupWindow.show() },
             openReleasePage: { [weak self] in self?.openReleasePage() },
             showSettings: { [weak self] in self?.showSettings() },
             refreshModels: { [weak self] in self?.modelStore.refreshIfUseful() },
@@ -552,7 +525,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             askAboutScreen: { [weak self] choice in self?.askController.addScreen(choice) },
             installUpdate: { [weak self] in self?.installUpdate() },
             showAbout: { [weak self] in self?.showAbout() },
-            showSetup: { [weak self] in self?.setupWindow.show() })
+            showSetup: { [weak self] in self?.setupWindow.show() },
+            allowSavedKey: { [weak self] in self?.modelStore.allowSavedKey() })
     }
 
     private func wireAskMode() {

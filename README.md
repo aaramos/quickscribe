@@ -15,7 +15,8 @@ route can point at your own OpenAI-compatible service instead (see below).
   is **System & App Protection Override** on macOS 27.3 and later, and **Device Control and
   Data Access** on 27.0 to 27.2. It is what older versions of macOS called Accessibility.
   The page called Accessibility on 27.3 is for assistive apps, not QuickScribe.
-- Input Monitoring, if macOS asks for it, so the hotkey works anywhere.
+- Input Monitoring only if the setup window asks for it. Most Macs should not need it.
+- Screen & System Audio Recording, only if you add a screen picture to a question in Ask.
 - Not Full Disk Access. QuickScribe never needs it.
 
 ## Install
@@ -30,9 +31,8 @@ route can point at your own OpenAI-compatible service instead (see below).
    dictation. Open it again any time with **Check Setup…** in the menu. If the
    menu bar says hotkeys are off but QuickScribe already looks switched on in System
    Settings, remove it with the minus button and add it again. A switch can look on
-   while it does not apply, usually after an older copy of the app. If it says to allow
-   Input Monitoring, turn QuickScribe on there too: macOS keeps the hotkeys off while that
-   is refused, even with the other permission on.
+   while it does not apply, usually after an older copy of the app. If a permission is
+   lost later, the setup window comes back and shows only what is missing.
 4. Look for the icon in the menu bar. After setup there's no window.
 
 To build the installer yourself, run `app/make_installer.sh`.

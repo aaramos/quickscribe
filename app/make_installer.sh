@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 if [[ "${SKIP_BUILD:-0}" == 1 ]]; then
     echo "==> packing the app already in build/"
 else
-    ./build_app.sh
+    TEST_APP="${TEST_APP:-0}" ./build_app.sh   # an installer always carries the real app
 fi
 
 APP_NAME=$(sed -n 's/.*static let displayName = "\(.*\)"/\1/p' Sources/QuickScribe/AppInfo.swift)

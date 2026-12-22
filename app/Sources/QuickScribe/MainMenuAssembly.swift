@@ -31,6 +31,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var updateInstallable = false
         /// An install is downloading or checking right now.
         var updateInstalling = false
+        /// The saved server key needs the person's OK in a macOS window.
+        var keyNeedsApproval = false
     }
 
     /// Callbacks into the app. Kept as closures so tests can watch what a click
@@ -58,6 +60,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var showAbout: () -> Void = {}
         /// The setup window, for permissions and a practice dictation.
         var showSetup: () -> Void = {}
+        /// Reads the saved key, which lets macOS ask about it.
+        var allowSavedKey: () -> Void = {}
     }
 
     var actions: Actions?
@@ -78,6 +82,13 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             dead.target = self
             dead.isEnabled = fixable
             menu.addItem(dead)
+        }
+
+        if state.keyNeedsApproval {
+            let item = NSMenuItem(title: "⚠ Allow Use of Your Saved Server Key…", action: #selector(allowSavedKeyTapped), keyEquivalent: "")
+            item.target = self
+            item.toolTip = "macOS will ask for your password. Choose Always Allow so it doesn't ask again."
+            menu.addItem(item)
         }
 
         if let problem = state.cleanupProblem {
@@ -226,6 +237,10 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             let note = NSMenuItem(title: MainMenuBuilder.checkingNote, action: nil, keyEquivalent: "")
             note.isEnabled = false
             menu.addItem(note)
+        } else if route.keyWaiting {
+            let note = NSMenuItem(title: "Your saved key needs your OK first", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(note)
         } else if route.keyRefused {
             let note = NSMenuItem(title: MainMenuBuilder.keyRefusedNote, action: nil, keyEquivalent: "")
             note.isEnabled = false
@@ -251,7 +266,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             menu.addItem(item)
             if !missing { offered += 1 }
         }
-        if offered == 0, !route.unreachable, !route.checking, !route.keyRefused {
+        if offered == 0, !route.unreachable, !route.checking, !route.keyRefused, !route.keyWaiting {
             let text = label == MainMenuBuilder.speechLabel
                 ? MainMenuBuilder.noSpeechModelsNote : MainMenuBuilder.noCleanupModelsNote
             let note = NSMenuItem(title: text, action: nil, keyEquivalent: "")
@@ -359,6 +374,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                        action: #selector(releasePageTapped), keyEquivalent: "")
         ]
     }
+    @objc private func allowSavedKeyTapped() { actions?.allowSavedKey() }
     @objc private func setupTapped() { actions?.showSetup() }
     @objc private func settingsTapped() { actions?.showSettings() }
     @objc private func askSettingsTapped() { actions?.openAskSettings?() }

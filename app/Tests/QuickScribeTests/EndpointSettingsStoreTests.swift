@@ -72,4 +72,12 @@ final class EndpointSettingsStoreTests: XCTestCase {
         try store.setAPIKey("")
         XCTAssertNil(store.apiKey())
     }
+
+    func testOnlyFoundAndMissingCountAsAnswersToAQuietRead() {
+        XCTAssertEqual(KeychainSecrets.quiet(errSecSuccess, "k"), .known("k"))
+        XCTAssertEqual(KeychainSecrets.quiet(errSecItemNotFound, nil), .known(nil))
+        for status in [errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled] {
+            XCTAssertEqual(KeychainSecrets.quiet(status, nil), .needsApproval)
+        }
+    }
 }

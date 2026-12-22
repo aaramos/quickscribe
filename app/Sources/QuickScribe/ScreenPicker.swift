@@ -50,6 +50,7 @@ final class SystemScreenPicker: NSObject, ScreenPicking, SCContentSharingPickerO
     private var latest = 0
 
     func pick(_ choice: ScreenChoice, aroundPicture: @escaping (Bool) -> Void) async throws -> ScreenShot? {
+        guard Self.readyForScreen() else { return nil }
         finish(.success(nil))   // a picker left open from before
         latest += 1
         let number = latest
@@ -86,6 +87,32 @@ final class SystemScreenPicker: NSObject, ScreenPicking, SCContentSharingPickerO
         } catch {
             throw (error as? SCStreamError)?.code == .userDeclined ? ScreenPickError.notAllowed : .failed
         }
+    }
+
+    private static let explainedKey = "screen.permissionExplained"
+
+    /// macOS asks for Screen Recording the first time. Says so before it does, once, and
+    /// again if the permission is lost later. False when the person would rather not.
+    private static func readyForScreen() -> Bool {
+        let defaults = UserDefaults.standard
+        if CGPreflightScreenCaptureAccess() {
+            defaults.removeObject(forKey: explainedKey)
+            return true
+        }
+        guard !defaults.bool(forKey: explainedKey) else { return true }
+        NSApp.activate()
+        guard explanation().runModal() == .alertFirstButtonReturn else { return false }
+        defaults.set(true, forKey: explainedKey)
+        return true
+    }
+
+    static func explanation() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "macOS will ask about your screen"
+        alert.informativeText = "To take the picture, \(AppInfo.displayName) needs Screen & System Audio Recording. Turn it on when macOS asks, then let macOS reopen \(AppInfo.displayName) and pick again. You do this once. It only takes a picture of what you pick."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Not Now")
+        return alert
     }
 
     static func picture(_ filter: SCContentFilter, scale: CGFloat) async throws -> CGImage {

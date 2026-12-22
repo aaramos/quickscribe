@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The first-run window: microphone, hotkeys, a practice dictation, then Ask. It opens by
-/// itself only when something is missing, and any time from Check Setup… in the menu.
+/// itself only when something is missing or was lost, and any time from Check Setup… in the menu.
 @MainActor
 final class SetupWindow: NSObject, NSWindowDelegate {
     let model: SetupModel
@@ -22,10 +22,10 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     /// A dictation now is the practice one: its words go in the window, not the clipboard.
     var isPracticing: Bool { isOpen && model.step == .tryIt && window?.isKeyWindow == true }
 
-    func show() {
+    func show(returning: Bool = false) {
         if !isOpen {
             isOpen = true
-            model.restart()
+            model.restart(returning: returning)
             // Permissions change in System Settings, and macOS sends no notice.
             poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.model.refresh() }
@@ -147,7 +147,7 @@ struct SetupView: View {
             }
         case .blocked(.accessibility):
             page(symbol: "keyboard", title: "Turn on the hotkey",
-                 text: "Allow \(AppInfo.displayName) under \(HotkeyBlock.accessibilityName(on: system)), so it can notice the hotkey and type for you.") {
+                 text: "\(model.isReturning ? "This is no longer on. " : "")Allow \(AppInfo.displayName) under \(HotkeyBlock.accessibilityName(on: system)), so it can notice the hotkey and type for you.") {
                 permission(.accessibility, button: "Open Settings",
                            choice: HotkeyBlock.offersChosenApps(on: system) ? Self.everywhere : nil)
             }
@@ -257,7 +257,7 @@ struct SetupView: View {
 
         Button(button) { model.open(block) }.controlSize(.large)
 
-        if model.visited.contains(block) {
+        if model.visited.contains(block) || model.isReturning {
             hint("Already allowed? Select \(AppInfo.displayName) in the list, remove it with the minus button, then add it again.")
         }
     }
@@ -278,7 +278,7 @@ struct SetupView: View {
 
     private var footer: some View {
         HStack {
-            Text("Step \(model.step.rawValue + 1) of \(model.stepCount)")
+            Text(model.isReturning ? "" : "Step \(model.step.rawValue + 1) of \(model.stepCount)")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()

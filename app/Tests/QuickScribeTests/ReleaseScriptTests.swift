@@ -1,4 +1,5 @@
 import XCTest
+@testable import QuickScribe
 
 /// A Developer ID release opens on a stranger's Mac only when every link holds:
 /// hardened runtime, Apple's timestamp, Apple's verdict actually read, the ticket
@@ -35,6 +36,18 @@ final class ReleaseScriptTests: XCTestCase {
         let text = try script("build_app.sh")
         XCTAssertTrue(text.contains("CODESIGN_IDENTITY=\"${CODESIGN_IDENTITY-}\""))
         XCTAssertTrue(text.contains("SIGN_OPTS=()"))
+    }
+
+    func testABuildWithoutACertificateIsNeverTheRealApp() throws {
+        let build = try script("build_app.sh")
+        XCTAssertTrue(build.contains("\"$CODESIGN_IDENTITY\" == \"-\" ]]; then TEST_APP=\"${TEST_APP:-1}\""))
+        XCTAssertTrue(build.contains("BUNDLE_ID=\"local.quickscribe.test\""))
+        XCTAssertTrue(try script("Sources/QuickScribe/AppInfo.swift").contains("(\"QuickScribe Test\", \"local.quickscribe.test\")"),
+                      "the script and the app must agree on who a test build is")
+        XCTAssertTrue(try script("make_release.sh").contains("TEST_APP=0 ./build_app.sh"))
+        XCTAssertTrue(try script("rehearse_update.sh").contains("TEST_APP=0 ./build_app.sh"))
+        XCTAssertEqual(AppInfo.bundleID, "local.quickscribe.native")
+        XCTAssertEqual(AppInfo.rivals, ["local.quickscribe"])
     }
 
     func testAReleaseNeverFallsBackToAnotherCertificateSilently() throws {

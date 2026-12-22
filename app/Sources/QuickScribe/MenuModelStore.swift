@@ -33,6 +33,8 @@ final class MenuModelStore {
         var checking: Bool = false
         /// The service answered but refused the key, so there is nothing to list.
         var keyRefused: Bool = false
+        /// macOS wants the person's OK before the saved key can be used.
+        var keyWaiting: Bool = false
     }
 
     /// A whole menu's worth of state, read once per open.
@@ -70,6 +72,9 @@ final class MenuModelStore {
     /// read can prompt, and a menu opening is no reason to ever prompt.
     private var keyForLaunch: String?
     private var keyRead = false
+    /// The saved key can't be read without a macOS window. Nobody asked for one at
+    /// launch, so the menu offers it instead.
+    private(set) var keyNeedsApproval = false
     /// Told after every refresh settles (an answer, a refusal, or the limit).
     /// The app rebuilds its menu then, so a fresh list is not left unseen.
     var onRefreshFinished: (() -> Void)?
@@ -120,7 +125,8 @@ final class MenuModelStore {
                      unreachable: unreachable && !refused,
                      missingChoice: missing,
                      checking: nothingKnown && fetching,
-                     keyRefused: refused)
+                     keyRefused: refused,
+                     keyWaiting: keyNeedsApproval)
     }
 
     // MARK: - Keeping it fresh
@@ -157,6 +163,13 @@ final class MenuModelStore {
         Task { [weak self] in
             guard let self else { return }
             let key = self.keyForFetch()
+            guard !self.keyNeedsApproval else {
+                self.inFlight = false
+                self.fetching = false
+                self.refreshWanted = false
+                self.onRefreshFinished?()
+                return
+            }
             let result: Result<[ModelEntry], EndpointError>
             do {
                 result = try await withDeadline(Self.refreshLimit) { await self.fetch(settings, key) }
@@ -172,6 +185,7 @@ final class MenuModelStore {
     func keyChanged() {
         keyForLaunch = nil
         keyRead = false
+        keyNeedsApproval = false
         generation += 1
         unreachable = false
         speechModels = []; cleanupModels = []
@@ -189,10 +203,25 @@ final class MenuModelStore {
         // One read per launch, and only when there is an address to use it on.
         // The app's own Settings already reads it when the person edits it.
         if !keyRead {
-            keyRead = true
-            keyForLaunch = endpointStore.apiKey()
+            switch endpointStore.quietAPIKey() {
+            case .known(let key):
+                keyRead = true
+                keyNeedsApproval = false
+                keyForLaunch = key
+            case .needsApproval:
+                keyNeedsApproval = true
+            }
         }
         return keyForLaunch
+    }
+
+    /// The person clicked to allow it, so macOS may show its window now.
+    func allowSavedKey() {
+        guard let key = endpointStore.apiKey() else { return }   // refused: the menu keeps offering
+        keyForLaunch = key
+        keyRead = true
+        keyNeedsApproval = false
+        refreshIfUseful()
     }
 
     private func finish(_ result: Result<[ModelEntry], EndpointError>, generation gen: Int) {

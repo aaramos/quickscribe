@@ -27,6 +27,7 @@ final class MenuBarMenuTests: XCTestCase {
         var abouts = 0
         var permissionPages: [HotkeyBlock] = []
         var setups = 0
+        var keyAllows = 0
         var screens: [ScreenChoice] = []
     }
 
@@ -56,7 +57,8 @@ final class MenuBarMenuTests: XCTestCase {
             askAboutScreen: { recorded.screens.append($0) },
             installUpdate: { recorded.installs += 1 },
             showAbout: { recorded.abouts += 1 },
-            showSetup: { recorded.setups += 1 })
+            showSetup: { recorded.setups += 1 },
+            allowSavedKey: { recorded.keyAllows += 1 })
     }
 
     override func tearDown() {
@@ -544,6 +546,16 @@ final class MenuBarMenuTests: XCTestCase {
         let item = try XCTUnwrap(menu().items.first { $0.title == "Check Setup…" })
         _ = item.target?.perform(try XCTUnwrap(item.action))
         XCTAssertEqual(actions.setups, 1)
+    }
+
+    func testALockedKeyIsOfferedInTheMenu() throws {
+        XCTAssertFalse(menu().items.contains { $0.title.contains("Saved Server Key") })
+        let state = MainMenuAssembly.State(hotkeysOff: false, cleanupProblem: nil, recording: false, profile: "polish",
+                                           snapshot: models.snapshot(), updateVersion: nil, speechModel: "", cleanupModel: "",
+                                           keyNeedsApproval: true)
+        let item = try XCTUnwrap(app.build(state).items.first { $0.title.contains("Saved Server Key") })
+        _ = item.target?.perform(try XCTUnwrap(item.action))
+        XCTAssertEqual(actions.keyAllows, 1)
     }
 
     func testTheHotkeyWarningNamesTheMissingPermissionAndOpensItsPage() throws {

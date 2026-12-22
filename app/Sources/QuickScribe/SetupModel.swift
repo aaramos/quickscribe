@@ -78,7 +78,11 @@ struct AskOffer: Equatable {
 
 /// Remembers whether setup opens by itself.
 struct SetupMemory {
-    enum Progress: String { case open, finished }
+    enum Progress: String {
+        case open, finished
+        /// Closed with something still missing: the person's choice, so it isn't asked again.
+        case declined
+    }
 
     private static let key = "setup.progress.v1"
     let defaults: UserDefaults
@@ -89,13 +93,24 @@ struct SetupMemory {
     }
 
     /// A Mac where everything works never sees setup. One quit halfway, which macOS
-    /// itself may ask for, comes back to it. A window the person closed stays closed.
+    /// itself may ask for, comes back to it, and so does one that lost a permission it
+    /// had. Setup closed with something missing stays closed.
     func opensAtLaunch(_ status: SetupStatus) -> Bool {
         switch progress {
         case .open: return true
-        case .finished: return false
-        case nil: return status.needsPerson
+        case .declined: return false
+        case .finished, nil: return status.needsPerson
         }
+    }
+
+    /// Setup worked before, so what is missing now was lost.
+    var isReturning: Bool { progress == .finished }
+
+    func closed(_ status: SetupStatus) { progress = status.needsPerson ? .declined : .finished }
+
+    /// Everything works again, so losing it later is news.
+    func noteWorking(_ status: SetupStatus) {
+        if progress == .declined, !status.needsPerson { progress = .finished }
     }
 }
 
@@ -132,6 +147,9 @@ final class SetupModel: ObservableObject {
     var onHotkeysReady: (() -> Void)?
     private let actions: Actions
 
+    /// Setup was done before and a permission went missing. Only that is shown.
+    @Published private(set) var isReturning = false
+
     init(actions: Actions) {
         self.actions = actions
         let now = actions.status()
@@ -140,12 +158,14 @@ final class SetupModel: ObservableObject {
         askOffer = actions.askOffer()
     }
 
-    func restart() {
+    func restart(returning: Bool = false) {
         status = actions.status()
+        isReturning = returning
         step = .first(for: status)
+        if returning, step == .welcome { step = .microphone }
         heard = ""
         visited = []
-        askOffer = actions.askOffer()
+        askOffer = returning ? nil : actions.askOffer()
         askIsOn = false
     }
 

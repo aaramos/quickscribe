@@ -45,8 +45,42 @@ final class SetupTests: XCTestCase {
 
         memory.progress = .open
         XCTAssertTrue(memory.opensAtLaunch(working), "quit halfway, it carries on")
-        memory.progress = .finished
-        XCTAssertFalse(memory.opensAtLaunch(new))
+    }
+
+    func testALostPermissionBringsSetupBackButADeclinedOneDoesNot() throws {
+        let suite = "qs-setup-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = SetupMemory(defaults: defaults)
+        let missing = SetupStatus(microphone: .allowed, hotkeys: .blocked(.accessibility))
+        let working = SetupStatus(microphone: .allowed, hotkeys: .ready)
+
+        memory.closed(working)
+        XCTAssertFalse(memory.opensAtLaunch(working))
+        XCTAssertTrue(memory.isReturning)
+        XCTAssertTrue(memory.opensAtLaunch(missing), "it worked before, so this was lost")
+
+        memory.closed(missing)
+        XCTAssertFalse(memory.opensAtLaunch(missing), "closed with it missing: not asked at every launch")
+        memory.noteWorking(missing)
+        XCTAssertFalse(memory.opensAtLaunch(missing))
+        memory.noteWorking(working)
+        XCTAssertTrue(memory.opensAtLaunch(missing), "it worked again after that, so losing it is news")
+    }
+
+    func testComingBackShowsOnlyWhatIsMissing() {
+        let app = FakeApp(.notAsked, .blocked(.accessibility))
+        let model = SetupModel(actions: app.actions)
+        XCTAssertEqual(model.step, .welcome)
+        model.restart(returning: true)
+        XCTAssertEqual(model.step, .microphone, "no welcome for someone who has been here")
+        app.status = SetupStatus(microphone: .allowed, hotkeys: .blocked(.accessibility))
+        model.restart(returning: true)
+        XCTAssertEqual(model.step, .hotkeys)
+        app.status.hotkeys = .ready
+        model.refresh()
+        model.goOn()
+        XCTAssertTrue(model.isLastStep, "Ask isn't offered again")
     }
 
     func testHotkeyStatusPutsAMissingPermissionFirst() {
@@ -162,6 +196,7 @@ final class SetupTests: XCTestCase {
             ("2-mic-denied", .denied, .ready, { _ in }),
             ("3-accessibility", .allowed, .blocked(.accessibility), { _ in }),
             ("3-accessibility-stuck", .allowed, .blocked(.accessibility), { $0.open(.accessibility) }),
+            ("3-accessibility-lost", .allowed, .blocked(.accessibility), { $0.restart(returning: true) }),
             ("3-input-stuck", .allowed, .blocked(.inputMonitoring), { $0.open(.inputMonitoring) }),
             ("3-reopen", .allowed, .blocked(.needsRelaunch), { _ in }),
             ("4-try", .allowed, .ready, { $0.cleanupProblem = "Turn on Apple Intelligence in System Settings to use cleanup." }),

@@ -6,6 +6,18 @@ import Security
 public protocol SecretStoring: Sendable {
     func secret() -> String?
     func setSecret(_ value: String?) throws
+    /// The same read, for a moment nobody asked for anything: never shows a window.
+    func quietSecret() -> QuietSecret
+}
+
+public enum QuietSecret: Equatable, Sendable {
+    case known(String?)
+    /// macOS would have to ask the person first.
+    case needsApproval
+}
+
+public extension SecretStoring {
+    func quietSecret() -> QuietSecret { .known(secret()) }
 }
 
 public enum MemorySecrets {
@@ -45,13 +57,43 @@ public final class KeychainSecrets: SecretStoring {
     }
 
     public func secret() -> String? {
+        Self.readLock.lock(); defer { Self.readLock.unlock() }
+        return read().value
+    }
+
+    /// The Mac's login keychain ignores kSecUseAuthenticationUIFail and shows its window
+    /// anyway (tried on 27.3). Only this older switch stops it. It covers the whole app,
+    /// so the lock keeps a read the person did ask for from being silenced too. If such a
+    /// read is waiting on its window, this one doesn't wait with it.
+    public func quietSecret() -> QuietSecret {
+        guard Self.readLock.try() else { return .needsApproval }
+        defer { Self.readLock.unlock() }
+        var before = DarwinBoolean(true)
+        SecKeychainGetUserInteractionAllowed(&before)
+        SecKeychainSetUserInteractionAllowed(false)
+        defer { SecKeychainSetUserInteractionAllowed(before.boolValue) }
+        let (status, value) = read()
+        return Self.quiet(status, value)
+    }
+
+    /// Only "found" and "no such key" are answers. Anything else needs the person.
+    static func quiet(_ status: OSStatus, _ value: String?) -> QuietSecret {
+        switch status {
+        case errSecSuccess: return .known(value)
+        case errSecItemNotFound: return .known(nil)
+        default: return .needsApproval
+        }
+    }
+
+    private static let readLock = NSLock()
+
+    private func read() -> (status: OSStatus, value: String?) {
         var item: CFTypeRef?
         var q = query
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
-        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(q as CFDictionary, &item)
+        return (status, (item as? Data).flatMap { String(data: $0, encoding: .utf8) })
     }
 
     public func setSecret(_ value: String?) throws {
@@ -218,5 +260,6 @@ public final class EndpointSettingsStore: @unchecked Sendable {
     }
 
     public func apiKey() -> String? { secrets.secret() }
+    public func quietAPIKey() -> QuietSecret { secrets.quietSecret() }
     public func setAPIKey(_ key: String?) throws { try secrets.setSecret(key) }
 }

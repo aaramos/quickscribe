@@ -4,29 +4,17 @@ import IOKit.hid
 
 /// Why the hotkeys are off, and what the person can do about it.
 ///
-/// Two permissions can stop the key listener. The one macOS calls Accessibility in
-/// code must be on; its name in System Settings depends on the version, see
-/// `accessibilityName`. Input Monitoring must not be refused, and some Macs keep the
-/// listener off until it has been granted too.
+/// The one permission the key listener needs is what macOS calls Accessibility in code;
+/// its name in System Settings depends on the version, see `accessibilityName`. Input
+/// Monitoring is asked for only if the listener was tried with that on and stayed off.
 enum HotkeyBlock: Equatable {
     case accessibility
     case inputMonitoring
     /// Both permissions look right and the listener still did not start.
     case needsRelaunch
 
-    /// The permission in the way, or nil when neither is.
-    static func missingPermission(accessibilityGranted: Bool, inputMonitoringDenied: Bool) -> HotkeyBlock? {
-        if !accessibilityGranted { return .accessibility }
-        if inputMonitoringDenied { return .inputMonitoring }
-        return nil
-    }
-
-    /// The same question, asked of macOS now. Neither check shows a prompt.
-    static func missingPermission() -> HotkeyBlock? {
-        missingPermission(
-            accessibilityGranted: AXIsProcessTrusted(),
-            inputMonitoringDenied: inputMonitoringAccess == kIOHIDAccessTypeDenied)
-    }
+    /// The permission in the way, or nil. Never shows a prompt.
+    static func missingPermission() -> HotkeyBlock? { AXIsProcessTrusted() ? nil : .accessibility }
 
     /// What to say once the listener has been tried and did not start. Input Monitoring
     /// that was never asked for counts as missing here, not as a reason to relaunch.
@@ -70,11 +58,11 @@ enum HotkeyBlock: Equatable {
     var notice: String {
         switch self {
         case .accessibility:
-            return "Hotkeys are off. If QuickScribe already looks on in Settings, remove it and add it again."
+            return "Hotkeys are off. If \(AppInfo.displayName) already looks on in Settings, remove it and add it again."
         case .inputMonitoring:
-            return "Hotkeys are off. Turn on QuickScribe under Input Monitoring in Settings."
+            return "Hotkeys are off. Turn on \(AppInfo.displayName) under Input Monitoring in Settings."
         case .needsRelaunch:
-            return "Hotkeys are off. Quit and reopen QuickScribe to turn them on."
+            return "Hotkeys are off. Quit and reopen \(AppInfo.displayName) to turn them on."
         }
     }
 
@@ -85,7 +73,7 @@ enum HotkeyBlock: Equatable {
         switch self {
         case .accessibility: return "⚠ Hotkeys off: allow \(Self.accessibilityName)"
         case .inputMonitoring: return "⚠ Hotkeys off: allow Input Monitoring"
-        case .needsRelaunch: return "⚠ Hotkeys off: quit and reopen QuickScribe"
+        case .needsRelaunch: return "⚠ Hotkeys off: quit and reopen \(AppInfo.displayName)"
         }
     }
 

@@ -2,16 +2,9 @@ import XCTest
 @testable import QuickScribe
 
 final class HotkeyBlockTests: XCTestCase {
-    func testNamesThePermissionInTheWay() {
-        XCTAssertNil(HotkeyBlock.missingPermission(accessibilityGranted: true, inputMonitoringDenied: false))
-        // The case that used to be reported as Accessibility.
-        XCTAssertEqual(HotkeyBlock.missingPermission(accessibilityGranted: true, inputMonitoringDenied: true),
-                       .inputMonitoring)
-        XCTAssertEqual(HotkeyBlock.missingPermission(accessibilityGranted: false, inputMonitoringDenied: false),
-                       .accessibility)
-        // Both missing: one at a time, Accessibility first.
-        XCTAssertEqual(HotkeyBlock.missingPermission(accessibilityGranted: false, inputMonitoringDenied: true),
-                       .accessibility)
+    func testTheListenerNeedsInputMonitoringOnlyWhereItAlreadyHasIt() {
+        XCTAssertEqual(HotkeyManager.tapOptions(inputMonitoringGranted: false), .defaultTap)
+        XCTAssertEqual(HotkeyManager.tapOptions(inputMonitoringGranted: true), .listenOnly, "a Mac that works stays as it is")
     }
 
     func testAFailedStartAsksForInputMonitoringBeforeARelaunch() {

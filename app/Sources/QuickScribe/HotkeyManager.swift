@@ -1,13 +1,14 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import IOKit.hid
 import QuickScribeCore
 
 /// Global hotkey listener (CGEvent tap — works while other apps are focused;
-/// requires Accessibility permission, and Input Monitoring not refused).
+/// requires Accessibility permission).
 ///
 /// A modifier-only chord, replacing ⌘⌥Space
-/// (which collided with other apps). Pure listen-only tap — QuickScribe
+/// (which collided with other apps). The tap only listens: QuickScribe
 /// never cancels or modifies an event; every key keeps reaching the system
 /// untouched.
 ///   Hold ⌃⌘            after a ~150 ms dwell with NO key press in between,
@@ -222,17 +223,27 @@ final class HotkeyManager {
             }
             discardTap()
         }
+        // Trying without the permission can make macOS ask about Input Monitoring by itself.
+        guard HotkeyBlock.missingPermission() == nil else {
+            tapLive = false
+            return false
+        }
         let mask: CGEventMask =
             (1 << CGEventType.flagsChanged.rawValue) |
             (1 << CGEventType.keyDown.rawValue)
 
         let callback: CGEventTapCallBack = { _, type, event, refcon in
             let me = Unmanaged<HotkeyManager>.fromOpaque(refcon!).takeUnretainedValue()
-            me.handle(type: type, event: event)
+            // Answer macOS at once: with an active tap, every key waits for this.
+            let copy = event.copy() ?? event
+            DispatchQueue.main.async { me.handle(type: type, event: copy) }
             return Unmanaged.passUnretained(event) // NEVER swallow
         }
+        // macOS wants Input Monitoring for a listen-only tap, but only Accessibility,
+        // which pasting needs anyway, for an active one. So one permission is enough.
+        let options = Self.tapOptions(inputMonitoringGranted: HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeGranted)
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                           options: .listenOnly, eventsOfInterest: mask,
+                                           options: options, eventsOfInterest: mask,
                                            callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
             NSLog("QuickScribe: could not create event tap (blocked by \(Self.blockForLog))")
             tapLive = false
@@ -240,7 +251,7 @@ final class HotkeyManager {
         }
         eventTap = tap
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
+        CFRunLoopAddSource(Self.tapRunLoop, src, .commonModes)
         tapSource = src
         // Without permission, tapCreate can still succeed and the listener then
         // sits off, receiving nothing, so both checks are needed before saying it works.
@@ -254,12 +265,33 @@ final class HotkeyManager {
         return tapLive
     }
 
+    static func tapOptions(inputMonitoringGranted: Bool) -> CGEventTapOptions {
+        inputMonitoringGranted ? .listenOnly : .defaultTap
+    }
+
+    /// The tap's own thread, so a busy main thread never holds up anyone's typing.
+    private static let tapRunLoop: CFRunLoop = {
+        final class Box: @unchecked Sendable { var loop: CFRunLoop? }
+        let box = Box(), ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            box.loop = CFRunLoopGetCurrent()
+            RunLoop.current.add(NSMachPort(), forMode: .common)   // keeps it running with no tap
+            ready.signal()
+            CFRunLoopRun()
+        }
+        thread.name = "QuickScribe hotkeys"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        return box.loop!
+    }()
+
     private static var blockForLog: String {
         HotkeyBlock.missingPermission().map { "\($0)" } ?? "no missing permission"
     }
 
     private func discardTap() {
-        if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
+        if let tapSource { CFRunLoopRemoveSource(Self.tapRunLoop, tapSource, .commonModes) }
         if let eventTap { CFMachPortInvalidate(eventTap) }
         tapSource = nil
         eventTap = nil
