@@ -25,7 +25,9 @@ route can point at your own OpenAI-compatible service instead (see below).
 3. Grant Microphone and Accessibility when asked, then quit and reopen the app. If the
    menu bar says hotkeys are off but QuickScribe already looks switched on in System
    Settings, remove it with the minus button and add it again. A switch can look on
-   while it does not apply, usually after an older copy of the app.
+   while it does not apply, usually after an older copy of the app. If it says to allow
+   Input Monitoring, turn QuickScribe on there too: macOS keeps the hotkeys off while that
+   is refused, even with Accessibility on.
 4. Look for the icon in the menu bar. There's no window.
 
 To build the installer yourself, run `app/make_installer.sh`.

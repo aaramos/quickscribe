@@ -247,6 +247,15 @@ public struct AskSettings: Codable, Equatable, Sendable {
 
     public static let currentPrivacyDefaultsVersion = 1
 
+    /// How long to wait for the first sign of a reply. A local model reads the whole
+    /// prompt first, and one web page can add 25,000 tokens: about a minute of reading
+    /// at the 400 to 500 tokens a second a 30B model manages on a laptop.
+    public static let defaultFirstTokenTimeout: Double = 180
+    public static let firstTokenTimeoutChoices: [Double] = [30, 60, 120, 180, 300, 600]
+    /// Which timeout default these settings were saved under. 2.3.1 and older saved none (0).
+    public var timeoutDefaultsVersion: Int
+    public static let currentTimeoutDefaultsVersion = 1
+
     public init(
         enabled: Bool = false,
         quickChord: ModifierChord = .ctrlOption,
@@ -260,13 +269,14 @@ public struct AskSettings: Codable, Equatable, Sendable {
         answerSystemPrompt: String = AskPrompts.answerSystem,
         pillCorner: PillCorner = .topRight,
         polishTimeoutSeconds: Double = 10,
-        firstTokenTimeoutSeconds: Double = 20,
+        firstTokenTimeoutSeconds: Double = AskSettings.defaultFirstTokenTimeout,
         mcpServers: [MCPServerProfile] = [MCPServerProfile.defaultWebRouter, MCPServerProfile.defaultWeatherMCP],
         mcpToolsEnabled: Bool = true,
         shareTimeAndLocation: Bool = false,
         customLocation: String = "",
         didSeedDefaultWeatherMCP: Bool = true,
-        privacyDefaultsVersion: Int = AskSettings.currentPrivacyDefaultsVersion
+        privacyDefaultsVersion: Int = AskSettings.currentPrivacyDefaultsVersion,
+        timeoutDefaultsVersion: Int = AskSettings.currentTimeoutDefaultsVersion
     ) {
         self.enabled = enabled
         self.quickChord = quickChord
@@ -287,6 +297,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         self.customLocation = customLocation
         self.didSeedDefaultWeatherMCP = didSeedDefaultWeatherMCP
         self.privacyDefaultsVersion = privacyDefaultsVersion
+        self.timeoutDefaultsVersion = timeoutDefaultsVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -294,7 +305,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         case defaultThinking, quickPolishPrompt, reviewExpandPrompt, answerSystemPrompt
         case pillCorner, polishTimeoutSeconds, firstTokenTimeoutSeconds
         case mcpServers, mcpToolsEnabled, shareTimeAndLocation, customLocation, didSeedDefaultWeatherMCP
-        case privacyDefaultsVersion
+        case privacyDefaultsVersion, timeoutDefaultsVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -311,13 +322,14 @@ public struct AskSettings: Codable, Equatable, Sendable {
         answerSystemPrompt = try c.decodeIfPresent(String.self, forKey: .answerSystemPrompt) ?? AskPrompts.answerSystem
         pillCorner = try c.decodeIfPresent(PillCorner.self, forKey: .pillCorner) ?? .topRight
         polishTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .polishTimeoutSeconds) ?? 10
-        firstTokenTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .firstTokenTimeoutSeconds) ?? 20
+        firstTokenTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .firstTokenTimeoutSeconds) ?? Self.defaultFirstTokenTimeout
         mcpServers = try c.decodeIfPresent([MCPServerProfile].self, forKey: .mcpServers) ?? [MCPServerProfile.defaultWebRouter]
         mcpToolsEnabled = try c.decodeIfPresent(Bool.self, forKey: .mcpToolsEnabled) ?? true
         shareTimeAndLocation = try c.decodeIfPresent(Bool.self, forKey: .shareTimeAndLocation) ?? false
         customLocation = try c.decodeIfPresent(String.self, forKey: .customLocation) ?? ""
         didSeedDefaultWeatherMCP = try c.decodeIfPresent(Bool.self, forKey: .didSeedDefaultWeatherMCP) ?? false
         privacyDefaultsVersion = try c.decodeIfPresent(Int.self, forKey: .privacyDefaultsVersion) ?? 0
+        timeoutDefaultsVersion = try c.decodeIfPresent(Int.self, forKey: .timeoutDefaultsVersion) ?? 0
     }
 
     public var activeServer: AskServerProfile? {
@@ -436,6 +448,15 @@ public final class AskSettingsStore: @unchecked Sendable {
                 decoded.mcpServers[i].enabled = false
             }
             decoded.privacyDefaultsVersion = AskSettings.currentPrivacyDefaultsVersion
+            save(decoded)
+        }
+        // The old default of 20 s was saved like a choice. Raise it once; any other
+        // number was picked by the person and stays.
+        if decoded.timeoutDefaultsVersion < AskSettings.currentTimeoutDefaultsVersion {
+            if decoded.firstTokenTimeoutSeconds == 20 {
+                decoded.firstTokenTimeoutSeconds = AskSettings.defaultFirstTokenTimeout
+            }
+            decoded.timeoutDefaultsVersion = AskSettings.currentTimeoutDefaultsVersion
             save(decoded)
         }
         return decoded

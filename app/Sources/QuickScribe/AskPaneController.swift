@@ -57,7 +57,8 @@ final class AskPaneController: NSObject, NSWindowDelegate {
     private static let paneFrameKey = "ask.pane.frame.v1"
     private static let defaultPaneSize = NSSize(width: 580, height: 540)
     private static let defaultConfirmSize = NSSize(width: 580, height: 440)
-    private static let defaultErrorSize = NSSize(width: 480, height: 230)
+    private static let defaultErrorSize = NSSize(width: 480, height: 320)
+    static let minPaneSize = NSSize(width: 440, height: 240)
     private static let cornerInset: CGFloat = 18
 
     init(controller: AskController) {
@@ -114,9 +115,10 @@ final class AskPaneController: NSObject, NSWindowDelegate {
         panePanel.isMovable = true
         panePanel.isMovableByWindowBackground = true
         panePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panePanel.minSize = NSSize(width: 440, height: 320)
-        panePanel.maxSize = NSSize(width: 1200, height: 1000)
+        // Otherwise SwiftUI replaces the window's size limits with ones from its content.
+        paneHostingView.sizingOptions = []
         panePanel.contentView = paneHostingView
+        panePanel.minSize = Self.minPaneSize
         panePanel.delegate = self
         panePanel.onCloseRequested = { [weak self] in
             self?.controller.close()
@@ -257,7 +259,7 @@ final class AskPaneController: NSObject, NSWindowDelegate {
     private func restoredPaneFrame(in visible: NSRect) -> NSRect {
         if let saved = UserDefaults.standard.string(forKey: Self.paneFrameKey) {
             let rect = NSRectFromString(saved)
-            if rect.width >= 440 && rect.height >= 320 {
+            if rect.width >= Self.minPaneSize.width && rect.height >= Self.minPaneSize.height {
                 return clamped(rect, within: visible)
             }
         }
@@ -270,8 +272,8 @@ final class AskPaneController: NSObject, NSWindowDelegate {
 
     private func clamped(_ rect: NSRect, within visible: NSRect) -> NSRect {
         var r = rect
-        r.size.width = min(max(r.size.width, 440), visible.width - 20)
-        r.size.height = min(max(r.size.height, 320), visible.height - 20)
+        r.size.width = min(max(r.size.width, Self.minPaneSize.width), visible.width - 20)
+        r.size.height = min(max(r.size.height, Self.minPaneSize.height), visible.height - 20)
         r.origin.x = min(max(r.origin.x, visible.minX + 10), visible.maxX - r.size.width - 10)
         r.origin.y = min(max(r.origin.y, visible.minY + 10), visible.maxY - r.size.height - 10)
         return r
@@ -286,7 +288,7 @@ final class AskPaneController: NSObject, NSWindowDelegate {
         savePaneFrameIfExpanded()
     }
 
-    func windowDidEndLiveResize(_ notification: Notification) {
+    func windowDidResize(_ notification: Notification) {
         savePaneFrameIfExpanded()
     }
 

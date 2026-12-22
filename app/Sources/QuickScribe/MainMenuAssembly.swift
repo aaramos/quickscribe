@@ -11,6 +11,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
     /// already on screen cannot change underneath the person reading it.
     struct State {
         var hotkeysOff: Bool
+        /// What to say, and which settings page to open, while hotkeys are off.
+        var hotkeyBlock: HotkeyBlock = .accessibility
         var cleanupProblem: String?
         var recording: Bool
         var profile: String
@@ -38,7 +40,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var chooseApple: (String) -> Void          // the route's label
         var chooseModel: (String, String) -> Void  // (label, model)
         var toggleHandsFree: () -> Void
-        var openAccessibility: () -> Void
+        var openPermissionSettings: (HotkeyBlock) -> Void
         var openReleasePage: () -> Void
         var showSettings: () -> Void
         var refreshModels: () -> Void
@@ -65,9 +67,12 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         let menu = NSMenu()
 
         if state.hotkeysOff {
-            let dead = NSMenuItem(title: "⚠ Hotkeys off: grant Accessibility",
-                                  action: #selector(openAccessibilityTapped), keyEquivalent: "")
+            let fixable = state.hotkeyBlock.settingsURL != nil
+            let dead = NSMenuItem(title: state.hotkeyBlock.menuTitle,
+                                  action: fixable ? #selector(openPermissionSettingsTapped) : nil,
+                                  keyEquivalent: "")
             dead.target = self
+            dead.isEnabled = fixable
             menu.addItem(dead)
         }
 
@@ -313,7 +318,10 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         actions?.chooseModel(choice.label, choice.model)
     }
     @objc private func handsFreeTapped() { actions?.toggleHandsFree() }
-    @objc private func openAccessibilityTapped() { actions?.openAccessibility() }
+    @objc private func openPermissionSettingsTapped() {
+        guard let block = builtState?.hotkeyBlock else { return }
+        actions?.openPermissionSettings(block)
+    }
     @objc private func releasePageTapped() { actions?.openReleasePage() }
     @objc private func installUpdateTapped() { actions?.installUpdate() }
     @objc private func aboutTapped() { actions?.showAbout() }

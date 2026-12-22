@@ -25,6 +25,7 @@ final class MenuBarMenuTests: XCTestCase {
         var closed = 0
         var installs = 0
         var abouts = 0
+        var permissionPages: [HotkeyBlock] = []
     }
 
     override func setUp() async throws {
@@ -44,7 +45,7 @@ final class MenuBarMenuTests: XCTestCase {
             chooseApple: { recorded.apples.append($0) },
             chooseModel: { recorded.models.append(($0, $1)) },
             toggleHandsFree: { recorded.handsFree += 1 },
-            openAccessibility: {},
+            openPermissionSettings: { recorded.permissionPages.append($0) },
             openReleasePage: {},
             showSettings: {},
             refreshModels: { recorded.refreshes += 1 },
@@ -523,6 +524,26 @@ final class MenuBarMenuTests: XCTestCase {
             XCTAssertFalse(item.title.contains("—"), "no em dashes in menu text: \(item.title)")
         }
         XCTAssertTrue(full.items.allSatisfy { !$0.title.contains("—") })
+    }
+
+    func testTheHotkeyWarningNamesTheMissingPermissionAndOpensItsPage() throws {
+        let s = store.load()
+        func warning(_ block: HotkeyBlock) throws -> NSMenuItem {
+            let state = MainMenuAssembly.State(
+                hotkeysOff: true, hotkeyBlock: block, cleanupProblem: nil, recording: false, profile: "polish",
+                snapshot: models.snapshot(), updateVersion: nil,
+                speechModel: s.speechModel, cleanupModel: s.cleanupModel)
+            return try XCTUnwrap(app.build(state).items.first { $0.title.contains("Hotkeys off") })
+        }
+        for (block, name) in [(HotkeyBlock.accessibility, "Accessibility"), (.inputMonitoring, "Input Monitoring")] {
+            let item = try warning(block)
+            XCTAssertTrue(item.title.contains(name), item.title)
+            _ = item.target?.perform(try XCTUnwrap(item.action))
+            XCTAssertEqual(actions.permissionPages.last, block)
+        }
+        let relaunch = try warning(.needsRelaunch)
+        XCTAssertTrue(relaunch.title.contains("quit and reopen"))
+        XCTAssertNil(relaunch.action, "there is no settings page to open")
     }
 
     func testTheChosenModelNameSurvivesTheMenuBeingRebuilt() async {

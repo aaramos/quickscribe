@@ -83,7 +83,7 @@ final class InsertionTargetTests: XCTestCase {
         // The sentence AppDelegate shows when Accessibility is not in effect.
         // It must fit the pill in the real font, so the end is never cut off,
         // and it must name the remove-and-add-again step.
-        let sentence = AppDelegate.accessibilityOffNotice
+        let sentence = HotkeyBlock.accessibility.notice
         let text = NSAttributedString(string: sentence, attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
         ])
@@ -91,6 +91,17 @@ final class InsertionTargetTests: XCTestCase {
                                  "the Accessibility notice is cut off at the end on the pill")
         XCTAssertTrue(sentence.contains("remove it and add it again"))
         XCTAssertFalse(sentence.contains("—"), "no em dashes in on-screen text")
+    }
+
+    func testTheOtherHotkeyNoticesFitThePill() {
+        for block in [HotkeyBlock.inputMonitoring, .needsRelaunch] {
+            let text = NSAttributedString(string: block.notice, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
+            ])
+            XCTAssertLessThanOrEqual(text.size().width, OverlayController.messageTextBudget, block.notice)
+            XCTAssertFalse(block.notice.contains("—"), "no em dashes in on-screen text")
+        }
+        XCTAssertTrue(HotkeyBlock.inputMonitoring.notice.contains("Input Monitoring"))
     }
 
     func testTheUpdateNoticeFitsThePill() {
