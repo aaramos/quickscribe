@@ -535,7 +535,7 @@ final class MenuBarMenuTests: XCTestCase {
                 speechModel: s.speechModel, cleanupModel: s.cleanupModel)
             return try XCTUnwrap(app.build(state).items.first { $0.title.contains("Hotkeys off") })
         }
-        for (block, name) in [(HotkeyBlock.accessibility, "Accessibility"), (.inputMonitoring, "Input Monitoring")] {
+        for (block, name) in [(HotkeyBlock.accessibility, HotkeyBlock.accessibilityName), (.inputMonitoring, "Input Monitoring")] {
             let item = try warning(block)
             XCTAssertTrue(item.title.contains(name), item.title)
             _ = item.target?.perform(try XCTUnwrap(item.action))
