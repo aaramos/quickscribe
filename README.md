@@ -26,7 +26,8 @@ route can point at your own OpenAI-compatible service instead (see below).
    Developer ID and notarised by Apple, so there is no Open Anyway step. (Version 2.1.1
    and earlier were not: macOS blocks those the first time, and **Open Anyway** in System
    Settings lets them through.)
-3. Grant the permissions above when asked, then quit and reopen the app. If the
+3. The setup window walks you through the permissions above, then lets you try a
+   dictation. Open it again any time with **Check Setup…** in the menu. If the
    menu bar says hotkeys are off but QuickScribe already looks switched on in System
    Settings, remove it with the minus button and add it again. A switch can look on
    while it does not apply, usually after an older copy of the app. If it says to allow

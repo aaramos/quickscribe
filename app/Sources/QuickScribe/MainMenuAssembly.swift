@@ -54,6 +54,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var installUpdate: () -> Void = {}
         /// The About panel: name, version, build.
         var showAbout: () -> Void = {}
+        /// The setup window, for permissions and a practice dictation.
+        var showSetup: () -> Void = {}
     }
 
     var actions: Actions?
@@ -141,6 +143,9 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         let about = NSMenuItem(title: "About \(AppInfo.displayName)", action: #selector(aboutTapped), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
+        let setup = NSMenuItem(title: "Check Setup…", action: #selector(setupTapped), keyEquivalent: "")
+        setup.target = self
+        menu.addItem(setup)
         let settings = NSMenuItem(title: "Settings…", action: #selector(settingsTapped), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -348,6 +353,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                        action: #selector(releasePageTapped), keyEquivalent: "")
         ]
     }
+    @objc private func setupTapped() { actions?.showSetup() }
     @objc private func settingsTapped() { actions?.showSettings() }
     @objc private func askSettingsTapped() { actions?.openAskSettings?() }
     @objc private func askServerTapped(_ sender: NSMenuItem) {

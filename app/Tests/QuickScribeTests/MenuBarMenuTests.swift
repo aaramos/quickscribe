@@ -26,6 +26,7 @@ final class MenuBarMenuTests: XCTestCase {
         var installs = 0
         var abouts = 0
         var permissionPages: [HotkeyBlock] = []
+        var setups = 0
     }
 
     override func setUp() async throws {
@@ -52,7 +53,8 @@ final class MenuBarMenuTests: XCTestCase {
             menuDidOpen: { recorded.opened += 1 },
             menuDidClose: { recorded.closed += 1 },
             installUpdate: { recorded.installs += 1 },
-            showAbout: { recorded.abouts += 1 })
+            showAbout: { recorded.abouts += 1 },
+            showSetup: { recorded.setups += 1 })
     }
 
     override func tearDown() {
@@ -524,6 +526,12 @@ final class MenuBarMenuTests: XCTestCase {
             XCTAssertFalse(item.title.contains("—"), "no em dashes in menu text: \(item.title)")
         }
         XCTAssertTrue(full.items.allSatisfy { !$0.title.contains("—") })
+    }
+
+    func testCheckSetupIsAlwaysInTheMenuAndOpensSetup() throws {
+        let item = try XCTUnwrap(menu().items.first { $0.title == "Check Setup…" })
+        _ = item.target?.perform(try XCTUnwrap(item.action))
+        XCTAssertEqual(actions.setups, 1)
     }
 
     func testTheHotkeyWarningNamesTheMissingPermissionAndOpensItsPage() throws {

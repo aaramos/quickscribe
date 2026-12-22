@@ -96,10 +96,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.rebuildMenu()   // keep the hands-free toggle label truthful
         }
 
-        requestMic { [weak self] in
-            guard let self = self else { return }
-            self.startReadinessMonitor()
-            self.ensureHotkeyPermissions()
+        wireSetup()
+        if setupMemory.opensAtLaunch(setupStatus()) {
+            // Setup asks for each permission when the person gets to it.
+            setupMemory.progress = .open
+            setupWindow.show()
+            startReadinessMonitor()
+            ensureHotkeyPermissions()
+        } else {
+            requestMic { [weak self] in
+                guard let self = self else { return }
+                self.startReadinessMonitor()
+                self.ensureHotkeyPermissions()
+            }
         }
         startUpdateChecks()
     }
@@ -263,7 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Setup logging: a re-granted Accessibility grant once went unconfirmed on
         // screen, so each step leaves a short trace. No personal details.
         NSLog("QuickScribe: accessibility at launch: \(AXIsProcessTrusted() ? "granted" : "not granted")")
-        if session.activate() {
+        // While setup is open, nothing is tried until the permissions are in place:
+        // trying without them can make macOS ask about Input Monitoring by itself.
+        if !setupWindow.isOpen || HotkeyBlock.missingPermission() == nil, session.activate() {
             NSLog("QuickScribe: hotkeys started at launch")
             applyIcon(animated: false, dimmed: cleanupDown)
             statusItem.button?.toolTip = readyTip
@@ -294,7 +305,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSLog("QuickScribe: hotkeys started after grant")
                     self.applyIcon(animated: false, dimmed: self.cleanupDown)
                     self.statusItem.button?.toolTip = self.readyTip
-                    self.overlayWarn("Hotkeys live ✓  Hold \(AppInfo.holdLabel) to talk", autoHideAfter: 3)
+                    if !self.setupWindow.isOpen {
+                        self.overlayWarn("Hotkeys live ✓  Hold \(AppInfo.holdLabel) to talk", autoHideAfter: 3)
+                    }
                     self.rebuildMenu()
                 } else {
                     let block = HotkeyBlock.afterFailedStart()
@@ -321,8 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showHotkeyBlock(_ block: HotkeyBlock) {
         NSLog("QuickScribe: hotkeys blocked by \(block)")
         hotkeyBlock = block
-        overlayWarn(block.notice)
         rebuildMenu()
+        guard !setupWindow.isOpen else { return }   // the window says it, and opens the page on a click
+        overlayWarn(block.notice)
         guard openedPermissionPages.insert(block).inserted else { return }
         if block == .inputMonitoring, HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeUnknown {
             HotkeyBlock.requestInputMonitoring()   // its prompt has its own way to Settings
@@ -337,6 +351,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Asking is what puts the app in the list, so there is a switch to turn on.
         if block == .inputMonitoring { HotkeyBlock.requestInputMonitoring() }
         if let url = block.settingsURL { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: - Setup window
+
+    private let setupMemory = SetupMemory(defaults: .standard)
+    private lazy var setupWindow: SetupWindow = SetupWindow(actions: SetupModel.Actions(
+        status: { [weak self] in
+            self?.setupStatus() ?? SetupStatus(microphone: .notAsked, hotkeys: .starting)
+        },
+        askForMicrophone: { done in
+            AVCaptureDevice.requestAccess(for: .audio) { _ in
+                Task { @MainActor in done() }
+            }
+        },
+        openMicrophoneSettings: {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+        },
+        openPermissionSettings: { [weak self] block in
+            if block == .accessibility {
+                // Puts the app in the Accessibility list, so there is a switch to turn on.
+                _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            }
+            self?.openPermissionSettings(block)
+        },
+        reopenApp: { [weak self] in self?.reopenForSetup() },
+        finish: { [weak self] in
+            self?.setupMemory.progress = .finished
+            self?.setupWindow.close()
+        }))
+
+    /// What a start that was tried and failed is waiting for, or nil.
+    private var failedStart: HotkeyBlock? {
+        if awaitingInputMonitoring { return .inputMonitoring }
+        return hotkeyBlock == .needsRelaunch ? .needsRelaunch : nil
+    }
+
+    private func setupStatus() -> SetupStatus {
+        SetupStatus(microphone: SetupStatus.currentMicrophone(),
+                    hotkeys: SetupStatus.hotkeys(missing: HotkeyBlock.missingPermission(), live: hotkeysLive,
+                                                 failedStart: failedStart))
+    }
+
+    private func wireSetup() {
+        setupWindow.onClose = { [weak self] in
+            guard let self else { return }
+            self.setupMemory.progress = .finished
+            // Closed early: say what is still off, as the app does without setup.
+            if !self.hotkeysLive, let block = self.hotkeyBlock { self.overlayWarn(block.notice) }
+        }
+        // The practice dictation goes in the setup window, not through the clipboard.
+        session.targetReader = { [weak self] in
+            self?.setupWindow.isPracticing == true ? .textField : InsertionTarget.current()
+        }
+        session.textInserter = { [weak self] text, done in
+            guard let self, self.setupWindow.isPracticing else {
+                Insertion.insert(text, completion: done)
+                return
+            }
+            self.setupWindow.model.received(text)
+            done(true, false)
+        }
+    }
+
+    private func reopenForSetup() {
+        do {
+            try UpdateInstaller.startRelauncher(pid: ProcessInfo.processInfo.processIdentifier, app: Bundle.main.bundleURL)
+            setupMemory.progress = .open
+            NSApp.terminate(nil)
+        } catch {
+            NSLog("QuickScribe: could not start the relauncher")
+            overlayWarn("Couldn't reopen. Quit \(AppInfo.displayName) from its menu, then open it again.", autoHideAfter: 6)
+        }
     }
 
     private func overlayWarn(_ msg: String, autoHideAfter: TimeInterval? = nil) {
@@ -376,6 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let problem = AppleCleaner.unavailableReason()
         guard problem != cleanupProblem else { return }
         cleanupProblem = problem
+        setupWindow.model.cleanupProblem = problem
         if !session.isRecording { applyIcon(animated: false, dimmed: cleanupDown) }
         statusItem.button?.toolTip = problem.map { "\(AppInfo.displayName): \($0)" } ?? readyTip
         rebuildMenu()
@@ -450,7 +539,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openAskSettings: { [weak self] in self?.askSettingsWindow.show() },
             selectAskServer: { [weak self] id in self?.askController.selectServer(id) },
             installUpdate: { [weak self] in self?.installUpdate() },
-            showAbout: { [weak self] in self?.showAbout() })
+            showAbout: { [weak self] in self?.showAbout() },
+            showSetup: { [weak self] in self?.setupWindow.show() })
     }
 
     private func wireAskMode() {
