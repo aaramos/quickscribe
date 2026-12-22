@@ -457,6 +457,8 @@ public struct AskConversationState: Equatable, Sendable {
         case .hidden:
             return false
         case .confirming:
+            // They belonged to the question that was cancelled, not to the next one.
+            pendingAttachments.removeAll()
             state = turns.isEmpty ? .hidden : .done
             return true
         case .pill:
@@ -472,6 +474,26 @@ public struct AskConversationState: Equatable, Sendable {
             guard paneHasFocus else { return false }
             close()
             return true
+        }
+    }
+
+    /// Opens the conversation window, so something added can be seen before it is sent.
+    public mutating func openForAttachment() {
+        switch state {
+        case .hidden, .error: state = .done
+        case .pill: expandFromPill()
+        case .confirming, .streaming, .done: break
+        }
+    }
+
+    /// Fills in the words of a screen picture, wherever it has got to.
+    public mutating func setWords(_ text: String, for id: UUID) {
+        func fill(_ items: [AskAttachment]) -> [AskAttachment] { items.map { $0.id == id ? $0.withWords(text) : $0 } }
+        pendingAttachments = fill(pendingAttachments)
+        for i in turns.indices { turns[i].attachments = fill(turns[i].attachments) }
+        if case .confirming(var draft) = state {
+            draft.attachments = fill(draft.attachments)
+            state = .confirming(draft)
         }
     }
 

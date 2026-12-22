@@ -33,12 +33,15 @@ public struct AskAttachment: Identifiable, Equatable, Sendable {
     public let filename: String
     public let byteCount: Int
     public let payload: Payload
+    /// Set when this is a picture of the screen.
+    public let screen: AskScreenInfo?
 
-    public init(id: UUID = UUID(), filename: String, byteCount: Int, payload: Payload) {
+    public init(id: UUID = UUID(), filename: String, byteCount: Int, payload: Payload, screen: AskScreenInfo? = nil) {
         self.id = id
         self.filename = filename
         self.byteCount = byteCount
         self.payload = payload
+        self.screen = screen
     }
 
     public var isImage: Bool {

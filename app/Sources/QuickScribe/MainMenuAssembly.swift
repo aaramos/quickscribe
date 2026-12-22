@@ -50,6 +50,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var menuDidClose: () -> Void
         var openAskSettings: (() -> Void)? = nil
         var selectAskServer: ((UUID) -> Void)? = nil
+        /// Pick something on screen, then ask about it.
+        var askAboutScreen: ((ScreenChoice) -> Void)? = nil
         /// Download, check and install the announced release, then relaunch.
         var installUpdate: () -> Void = {}
         /// The About panel: name, version, build.
@@ -110,6 +112,15 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                                      action: nil, keyEquivalent: "")
             askHint.isEnabled = false
             menu.addItem(askHint)
+            let screenItem = NSMenuItem(title: "Ask About Screen", action: nil, keyEquivalent: "")
+            let screenMenu = NSMenu(title: "Ask About Screen")
+            for (title, action) in [("Entire Screen…", #selector(askEntireScreenTapped)), ("Pick a Window…", #selector(askWindowTapped))] {
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = self
+                screenMenu.addItem(item)
+            }
+            screenItem.submenu = screenMenu
+            menu.addItem(screenItem)
             let serverTitle = "Ask Model: \(MainMenuBuilder.shortened(state.askServerName ?? AskServerProfile.apple.name))"
             let askItem = NSMenuItem(title: serverTitle, action: nil, keyEquivalent: "")
             let sub = NSMenu(title: "Ask Model")
@@ -350,6 +361,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
     @objc private func setupTapped() { actions?.showSetup() }
     @objc private func settingsTapped() { actions?.showSettings() }
     @objc private func askSettingsTapped() { actions?.openAskSettings?() }
+    @objc private func askEntireScreenTapped() { actions?.askAboutScreen?(.entireScreen) }
+    @objc private func askWindowTapped() { actions?.askAboutScreen?(.window) }
     @objc private func askServerTapped(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
         actions?.selectAskServer?(id)

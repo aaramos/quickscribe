@@ -549,6 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             openAskSettings: { [weak self] in self?.askSettingsWindow.show() },
             selectAskServer: { [weak self] id in self?.askController.selectServer(id) },
+            askAboutScreen: { [weak self] choice in self?.askController.addScreen(choice) },
             installUpdate: { [weak self] in self?.installUpdate() },
             showAbout: { [weak self] in self?.showAbout() },
             showSetup: { [weak self] in self?.setupWindow.show() })

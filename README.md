@@ -62,6 +62,7 @@ To build the installer yourself, run `app/make_installer.sh`.
 - **Multiple AI servers & Tailscale:** Switch manually between named servers (this Mac, Tailscale `100.64.x.x` / `*.ts.net`, or HTTPS cloud endpoints) without ever silently falling back to the cloud. All API keys stay in macOS Keychain.
 - **MCP tools & Time/Location:** Connect Streamable HTTP MCP tool servers (such as Web Search or Weather) and optionally share current time and city for local questions. Both are off until you turn them on.
 - **Response telemetry:** Shows a compact speed, token, and timing summary beneath each completed answer (with hover breakdown).
+- **Ask about your screen:** Click **Add screen** in the Ask window, or **Ask About Screen** in the menu bar, then pick the entire screen or one window in macOS's own picker. QuickScribe takes one picture, shows it to you with where it will go, and sends it only with your question. It is never saved to disk and is gone when you close the chat. Models that can't see pictures get the words on screen, read on this Mac. Follow-ups send the picture again so the model can still see it.
 - **Files & vision:** Attach or drag in images and text files; vision-capable models are detected automatically.
 
 Turn Ask Mode on at the end of setup, or under **Settings…** in the menu bar.
@@ -121,7 +122,7 @@ your network address. When you choose Install, the app also downloads that relea
 `QuickScribe.zip` from GitHub, with the same name-and-version header.
 
 In Ask Mode, questions to Apple's model stay on this Mac. Questions to a server go to that
-server. Tools you turn on, such as web search, get what the model looks up, whichever
+server, with any files and screen pictures you add. Tools you turn on, such as web search, get what the model looks up, whichever
 model you use.
 
 If you turn on Ask Mode and **Share current time and location**, your local time and city

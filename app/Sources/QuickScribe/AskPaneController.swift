@@ -149,6 +149,11 @@ final class AskPaneController: NSObject, NSWindowDelegate {
         controller.onStateChanged = { [weak self] newState in
             self?.apply(state: newState)
         }
+        controller.onHideForPicture = { [weak self] hide in
+            self?.panePanel.alphaValue = hide ? 0 : 1
+            self?.pillPanel.alphaValue = hide ? 0 : 1
+        }
+        controller.onFocusRequested = { [weak self] in self?.focusPane() }
     }
 
     deinit {

@@ -27,6 +27,7 @@ final class MenuBarMenuTests: XCTestCase {
         var abouts = 0
         var permissionPages: [HotkeyBlock] = []
         var setups = 0
+        var screens: [ScreenChoice] = []
     }
 
     override func setUp() async throws {
@@ -52,6 +53,7 @@ final class MenuBarMenuTests: XCTestCase {
             refreshModels: { recorded.refreshes += 1 },
             menuDidOpen: { recorded.opened += 1 },
             menuDidClose: { recorded.closed += 1 },
+            askAboutScreen: { recorded.screens.append($0) },
             installUpdate: { recorded.installs += 1 },
             showAbout: { recorded.abouts += 1 },
             showSetup: { recorded.setups += 1 })
@@ -442,6 +444,16 @@ final class MenuBarMenuTests: XCTestCase {
         let apple = speech.items.first!
         _ = apple.target?.perform(apple.action, with: apple)
         XCTAssertEqual(actions.apples.last, MainMenuBuilder.speechLabel)
+    }
+
+    func testAskAboutScreenIsThereOnlyWithAskOn() {
+        var state = updateState(installable: false)
+        XCTAssertFalse(app.build(state).items.contains { $0.title == "Ask About Screen" })
+        state.askEnabled = true
+        let items = app.build(state).items.first { $0.title == "Ask About Screen" }?.submenu?.items ?? []
+        XCTAssertEqual(items.map(\.title), ["Entire Screen…", "Pick a Window…"])
+        for item in items { _ = item.target?.perform(item.action, with: item) }
+        XCTAssertEqual(actions.screens, [.entireScreen, .window])
     }
 
     /// Opening the menu asks for a fresh list, and never waits on it.
