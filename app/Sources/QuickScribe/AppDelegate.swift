@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         requestMic { [weak self] in
             guard let self = self else { return }
             self.startReadinessMonitor()
-            self.ensureAccessibility()
+            self.ensureHotkeyPermissions()
         }
         startUpdateChecks()
     }
@@ -256,8 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// does not allow prompting") — AXIsProcessTrustedWithOptions shows no
     /// dialog, it only registers the app in the settings list. Old code
     /// assumed a dialog and silently activated a dead tap. Now: open the
-    /// pane ONCE, poll, and show honest state throughout (icon + overlay).
-    private func ensureAccessibility() {
+    /// page for whichever permission is in the way ONCE, poll, and show honest
+    /// state throughout (icon + overlay).
+    private func ensureHotkeyPermissions() {
         // Setup logging: a re-granted Accessibility grant once went unconfirmed on
         // screen, so each step leaves a short trace. No personal details.
         NSLog("QuickScribe: accessibility at launch: \(AXIsProcessTrusted() ? "granted" : "not granted")")
@@ -268,47 +269,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rebuildMenu()
             return
         }
-        overlayWarn(AppDelegate.accessibilityOffNotice)
-        openAccessibilityPaneOnce()
+        // With no permission missing, the timer below tries once more before
+        // anyone is asked to relaunch.
+        if let missing = HotkeyBlock.missingPermission() { showHotkeyBlock(missing) }
         NSLog("QuickScribe: waiting timer started (checks every 2 s)")
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
             Task { @MainActor in
                 guard let self = self else { t.invalidate(); return }
-                // While untrusted NOTHING has changed — do NOT rebuildMenu()
-                // every 2s (swapping statusItem.menu yanks a menu the user may
-                // be reading shut, and the poll ran forever).
-                guard AXIsProcessTrusted() else { return }
+                if let missing = HotkeyBlock.missingPermission() {
+                    // While the SAME permission is missing nothing has changed — do
+                    // NOT rebuildMenu() every 2s (swapping statusItem.menu yanks a
+                    // menu the user may be reading shut, and the poll ran forever).
+                    // Granting one can uncover the other, and that is worth saying.
+                    if missing != self.hotkeyBlock { self.showHotkeyBlock(missing) }
+                    return
+                }
                 t.invalidate()
-                NSLog("QuickScribe: accessibility grant noticed")
+                NSLog("QuickScribe: hotkey permissions in place")
                 if self.session.activate() {
                     NSLog("QuickScribe: hotkeys started after grant")
                     self.applyIcon(animated: false, dimmed: self.cleanupDown)
                     self.statusItem.button?.toolTip = self.readyTip
                     self.overlayWarn("Hotkeys live ✓  Hold \(AppInfo.holdLabel) to talk", autoHideAfter: 3)
+                    self.rebuildMenu()
                 } else {
                     // Trusted but tap refused (tccd cache race): force an
                     // app relaunch so the grant is re-evaluated fresh.
                     NSLog("QuickScribe: hotkeys did NOT start after grant — relaunch needed")
-                    self.overlayWarn("Permission recorded. Relaunch \(AppInfo.displayName) to turn on hotkeys.", autoHideAfter: 5)
+                    self.showHotkeyBlock(.needsRelaunch)
                 }
-                self.rebuildMenu()
             }
         }
     }
 
-    private var didOpenAXPane = false
-    private func openAccessibilityPaneOnce() {
-        guard !didOpenAXPane else { return }
-        didOpenAXPane = true
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+    /// What keeps the hotkeys off, as last shown. Only read while they are off.
+    private var hotkeyBlock: HotkeyBlock?
+
+    /// Says what is in the way on the pill and in the menu, and opens its
+    /// settings page the first time it is seen.
+    private func showHotkeyBlock(_ block: HotkeyBlock) {
+        NSLog("QuickScribe: hotkeys blocked by \(block)")
+        hotkeyBlock = block
+        overlayWarn(block.notice)
+        rebuildMenu()
+        if openedPermissionPages.insert(block).inserted { openPermissionSettings(block) }
     }
 
-    /// Shown when Accessibility is not in effect. The switch can look on while
-    /// it does not apply (an older build with the same app id), so the sentence
-    /// also says what to do when it already looks on. Pinned by a pill-fit test.
-    static let accessibilityOffNotice = "Hotkeys are off. If QuickScribe already looks on in Settings, remove it and add it again."
+    private var openedPermissionPages: Set<HotkeyBlock> = []
+
+    private func openPermissionSettings(_ block: HotkeyBlock) {
+        if let url = block.settingsURL { NSWorkspace.shared.open(url) }
+    }
 
     private func overlayWarn(_ msg: String, autoHideAfter: TimeInterval? = nil) {
         session.showOverlay(.error(msg), autoHide: autoHideAfter)
@@ -363,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let askSettings = askStore.load()
         let state = MainMenuAssembly.State(
             hotkeysOff: !hotkeysLive,
+            hotkeyBlock: hotkeyBlock ?? HotkeyBlock.missingPermission() ?? .needsRelaunch,
             cleanupProblem: cleanupProblem,
             recording: session.isRecording,
             profile: session.defaultProfile,
@@ -401,7 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.setModelChoice(label: label, apple: false, model: model)
             },
             toggleHandsFree: { [weak self] in self?.session.toggleHandsFree() },
-            openAccessibility: { [weak self] in self?.openAXSettings() },
+            openPermissionSettings: { [weak self] block in self?.openPermissionSettings(block) },
             openReleasePage: { [weak self] in self?.openReleasePage() },
             showSettings: { [weak self] in self?.showSettings() },
             refreshModels: { [weak self] in self?.modelStore.refreshIfUseful() },
@@ -454,12 +466,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // no longer sends words, or miss one that does.
         settingsWindow.connectionChangedOutside()
         rebuildMenu()
-    }
-
-    @objc private func openAXSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
     }
 
     @objc private func showSettings() { settingsWindow.show() }

@@ -4,7 +4,7 @@ import Foundation
 import QuickScribeCore
 
 /// Global hotkey listener (CGEvent tap — works while other apps are focused;
-/// requires Accessibility permission).
+/// requires Accessibility permission, and Input Monitoring not refused).
 ///
 /// A modifier-only chord, replacing ⌘⌥Space
 /// (which collided with other apps). Pure listen-only tap — QuickScribe
@@ -206,7 +206,7 @@ final class HotkeyManager {
     // MARK: - Event tap wiring
 
     /// Returns true only if a live event tap was created AND enabled.
-    /// false = hotkeys are DEAD (almost always: Accessibility grant missing,
+    /// false = hotkeys are DEAD (almost always: a permission is missing, see HotkeyBlock,
     /// e.g. every ad-hoc rebuild resets TCC). Callers MUST surface this —
     /// a silent idle with a normal-looking menu icon is a defect (AC6).
     @discardableResult
@@ -217,7 +217,7 @@ final class HotkeyManager {
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: true)
             if CGEvent.tapIsEnabled(tap: tap) {
-                tapLive = AXIsProcessTrusted()
+                tapLive = HotkeyBlock.missingPermission() == nil
                 return tapLive
             }
             discardTap()
@@ -234,7 +234,7 @@ final class HotkeyManager {
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                            options: .listenOnly, eventsOfInterest: mask,
                                            callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            NSLog("QuickScribe: could not create event tap (Accessibility permission?)")
+            NSLog("QuickScribe: could not create event tap (blocked by \(Self.blockForLog))")
             tapLive = false
             return false
         }
@@ -242,16 +242,20 @@ final class HotkeyManager {
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
         tapSource = src
-        // Without Accessibility, tapCreate can still succeed and the listener then
+        // Without permission, tapCreate can still succeed and the listener then
         // sits off, receiving nothing, so both checks are needed before saying it works.
         CGEvent.tapEnable(tap: tap, enable: true)
-        tapLive = AXIsProcessTrusted() && CGEvent.tapIsEnabled(tap: tap)
+        tapLive = HotkeyBlock.missingPermission() == nil && CGEvent.tapIsEnabled(tap: tap)
         if tapLive {
             NSLog("QuickScribe: event tap live (hold \(AppInfo.holdLabel) armed)")
         } else {
-            NSLog("QuickScribe: event tap created but ENABLE FAILED — hotkeys dead (Accessibility grant missing?)")
+            NSLog("QuickScribe: event tap created but ENABLE FAILED — hotkeys dead (blocked by \(Self.blockForLog))")
         }
         return tapLive
+    }
+
+    private static var blockForLog: String {
+        HotkeyBlock.missingPermission().map { "\($0)" } ?? "no missing permission"
     }
 
     private func discardTap() {
