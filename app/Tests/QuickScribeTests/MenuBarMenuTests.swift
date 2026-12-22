@@ -451,9 +451,9 @@ final class MenuBarMenuTests: XCTestCase {
         XCTAssertFalse(app.build(state).items.contains { $0.title == "Ask About Screen" })
         state.askEnabled = true
         let items = app.build(state).items.first { $0.title == "Ask About Screen" }?.submenu?.items ?? []
-        XCTAssertEqual(items.map(\.title), ["Entire Screen…", "Pick a Window…"])
+        XCTAssertEqual(items.map(\.title), ["Entire Screen…", "Pick a Window…", "Whole Window (Scrolls)…"])
         for item in items { _ = item.target?.perform(item.action, with: item) }
-        XCTAssertEqual(actions.screens, [.entireScreen, .window])
+        XCTAssertEqual(actions.screens, [.entireScreen, .window, .wholeWindow])
     }
 
     /// Opening the menu asks for a fresh list, and never waits on it.

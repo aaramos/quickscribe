@@ -1578,6 +1578,7 @@ private struct AddScreenMenu: View {
         Menu {
             Button("Entire Screen…") { controller.addScreen(.entireScreen) }
             Button("Pick a Window…") { controller.addScreen(.window) }
+            Button("Whole Window (Scrolls)…") { controller.addScreen(.wholeWindow) }
         } label: {
             if compact {
                 Image(systemName: "macwindow.badge.plus")

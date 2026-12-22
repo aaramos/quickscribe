@@ -1,11 +1,28 @@
 import AppKit
+import QuickScribeCore
 import ScreenCaptureKit
 
-enum ScreenChoice: Sendable { case entireScreen, window }
+enum ScreenChoice: Sendable { case entireScreen, window, wholeWindow }
 
 struct ScreenShot: @unchecked Sendable {
     let image: CGImage
     let name: String
+    /// The rest of a window that was scrolled, after `image`.
+    var more: [Data] = []
+    /// What the person should know about how much was captured.
+    var note: String?
+
+    static func scrolled(_ pictures: ScrolledPictures, name: String) -> ScreenShot {
+        let count = pictures.more.count + 1
+        let note: String?
+        switch pictures.ending {
+        case .bottom: note = nil
+        case .limit: note = "Stopped after \(count) screens. There may be more below."
+        case .stopped: note = count == 1 ? "Stopped after the first screen." : "Stopped after \(count) screens."
+        case .didNotScroll: note = "That window didn't scroll, so this is only the part you can see."
+        }
+        return ScreenShot(image: pictures.first, name: count > 1 ? "\(name) · \(count) screens" : name, more: pictures.more, note: note)
+    }
 }
 
 enum ScreenPickError: Error, Equatable {
@@ -38,7 +55,7 @@ final class SystemScreenPicker: NSObject, ScreenPicking, SCContentSharingPickerO
         let number = latest
         let picker = SCContentSharingPicker.shared
         var configuration = SCContentSharingPickerConfiguration()
-        configuration.allowedPickerModes = choice == .window ? .singleWindow : .singleDisplay
+        configuration.allowedPickerModes = choice == .entireScreen ? .singleDisplay : .singleWindow
         configuration.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap { $0 }
         configuration.allowsChangingSelectedContent = false
         picker.defaultConfiguration = configuration
@@ -54,7 +71,7 @@ final class SystemScreenPicker: NSObject, ScreenPicking, SCContentSharingPickerO
 
         let picked = try await withCheckedThrowingContinuation { continuation in
             waiting = continuation
-            picker.present(using: choice == .window ? .window : .display)
+            picker.present(using: choice == .entireScreen ? .display : .window)
         }
         guard let filter = picked?.filter else { return nil }
 
@@ -62,17 +79,40 @@ final class SystemScreenPicker: NSObject, ScreenPicking, SCContentSharingPickerO
         defer { aroundPicture(false) }
         // Lets the picker, and our own window, leave the screen first.
         try await Task.sleep(for: .milliseconds(300))
-        let size = SCStreamConfiguration()
-        size.width = max(1, Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)))
-        size.height = max(1, Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
-        size.showsCursor = false
-        size.ignoreShadowsSingleWindow = true
         do {
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: size)
+            if choice == .wholeWindow { return try await Self.wholeWindow(filter) }
+            let image = try await Self.picture(filter, scale: CGFloat(filter.pointPixelScale))
             return ScreenShot(image: image, name: choice == .window ? Self.name(filter) : "Entire screen")
         } catch {
             throw (error as? SCStreamError)?.code == .userDeclined ? ScreenPickError.notAllowed : .failed
         }
+    }
+
+    static func picture(_ filter: SCContentFilter, scale: CGFloat) async throws -> CGImage {
+        let size = SCStreamConfiguration()
+        size.width = max(1, Int(filter.contentRect.width * scale))
+        size.height = max(1, Int(filter.contentRect.height * scale))
+        size.showsCursor = false
+        size.ignoreShadowsSingleWindow = true
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: size)
+    }
+
+    private static func wholeWindow(_ filter: SCContentFilter) async throws -> ScreenShot {
+        guard let window = await WindowScroller(filter: filter) else {
+            let image = try await picture(filter, scale: CGFloat(filter.pointPixelScale))
+            let why = AXIsProcessTrusted() ? "QuickScribe couldn't scroll that window" : "To scroll windows, allow \(HotkeyBlock.accessibilityName)"
+            return ScreenShot(image: image, name: name(filter), note: "\(why). This is only the part you can see.")
+        }
+        let notice = ScrollingNotice()
+        defer {
+            notice.close()
+            window.finish()
+        }
+        var pictures = try await ScrollCapture.run(window)
+        if pictures.ending == .didNotScroll, !window.stopRequested, window.switchToScrollBar() {
+            pictures = try await ScrollCapture.run(window)
+        }
+        return .scrolled(pictures, name: name(filter))
     }
 
     private static func name(_ filter: SCContentFilter) -> String {

@@ -111,11 +111,14 @@ public struct AskAttachment: Identifiable, Equatable, Sendable {
     /// or an OpenAI multimodal content array when at least one valid image is present.
     public static func buildUserContent(prompt: String, attachments: [AskAttachment]) -> Any {
         var imageParts: [[String: Any]] = []
-        for case .image(let mimeType, let data) in attachments.map(\.payload) {
-            imageParts.append([
-                "type": "image_url",
-                "image_url": ["url": "data:\(mimeType);base64,\(data.base64EncodedString())"],
-            ])
+        for item in attachments {
+            guard case .image(let mimeType, let first) = item.payload else { continue }
+            for data in [first] + (item.screen?.more ?? []) {
+                imageParts.append([
+                    "type": "image_url",
+                    "image_url": ["url": "data:\(mimeType);base64,\(data.base64EncodedString())"],
+                ])
+            }
         }
 
         let combinedText = textContent(prompt: prompt, attachments: attachments)

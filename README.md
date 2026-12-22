@@ -63,6 +63,7 @@ To build the installer yourself, run `app/make_installer.sh`.
 - **MCP tools & Time/Location:** Connect Streamable HTTP MCP tool servers (such as Web Search or Weather) and optionally share current time and city for local questions. Both are off until you turn them on.
 - **Response telemetry:** Shows a compact speed, token, and timing summary beneath each completed answer (with hover breakdown).
 - **Ask about your screen:** Click **Add screen** in the Ask window, or **Ask About Screen** in the menu bar, then pick the entire screen or one window in macOS's own picker. QuickScribe takes one picture, shows it to you with where it will go, and sends it only with your question. It is never saved to disk and is gone when you close the chat. Models that can't see pictures get the words on screen, read on this Mac. Follow-ups send the picture again so the model can still see it.
+- **Whole windows:** **Whole Window (Scrolls)…** scrolls the window you pick from top to bottom, up to 20 screens, then puts it back where it was. Press Esc to stop early. It uses the permission QuickScribe already has for typing into apps. Models get all the words, and ones that can see get pictures of the first 8 screens. Apple's model can't hold a long page, so it gets the parts that best match your question.
 - **Files & vision:** Attach or drag in images and text files; vision-capable models are detected automatically.
 
 Turn Ask Mode on at the end of setup, or under **Settings…** in the menu bar.

@@ -223,7 +223,7 @@ final class AskScreenTests: XCTestCase {
         let sent = AskScreen.withWordsForApple([AskChatMessage(role: .user, text: "q", attachments: [item])])
         guard case .text(let words)? = sent.first?.attachments.last?.payload else { return XCTFail("no words") }
         XCTAssertLessThan(words.count, 8_300)
-        XCTAssertTrue(words.hasSuffix("[The rest was cut.]"))
+        XCTAssertTrue(words.contains("Only parts of it are here"))
     }
 
     func testOrdinaryPicturesAreNotTurnedIntoWords() {

@@ -114,7 +114,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             menu.addItem(askHint)
             let screenItem = NSMenuItem(title: "Ask About Screen", action: nil, keyEquivalent: "")
             let screenMenu = NSMenu(title: "Ask About Screen")
-            for (title, action) in [("Entire Screen…", #selector(askEntireScreenTapped)), ("Pick a Window…", #selector(askWindowTapped))] {
+            for (title, action) in [("Entire Screen…", #selector(askEntireScreenTapped)), ("Pick a Window…", #selector(askWindowTapped)),
+                                    ("Whole Window (Scrolls)…", #selector(askWholeWindowTapped))] {
                 let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
                 item.target = self
                 screenMenu.addItem(item)
@@ -362,6 +363,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
     @objc private func settingsTapped() { actions?.showSettings() }
     @objc private func askSettingsTapped() { actions?.openAskSettings?() }
     @objc private func askEntireScreenTapped() { actions?.askAboutScreen?(.entireScreen) }
+    @objc private func askWholeWindowTapped() { actions?.askAboutScreen?(.wholeWindow) }
     @objc private func askWindowTapped() { actions?.askAboutScreen?(.window) }
     @objc private func askServerTapped(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }

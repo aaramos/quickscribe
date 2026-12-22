@@ -447,6 +447,7 @@ final class AskController: ObservableObject {
     // MARK: - Streaming & recovery
 
     private func startAnswerStream(gen: Int) {
+        screenProblem = nil
         guard let server = activeServer else {
             model.failStream(.noServer, savedPrompt: model.turns.last?.sentPrompt ?? "")
             notifyState()
@@ -466,8 +467,7 @@ final class AskController: ObservableObject {
         // A model without vision gets the words from a picture of the screen.
         let hasScreen = model.turns.contains { $0.attachments.contains { $0.screen != nil } }
         let sendsWords = hasScreen && !isCurrentModelVisionCapable
-        let sendsBoth = hasScreen && !sendsWords && server.isApple
-        let screenNote = sendsWords ? AskScreen.textOnlyNote : nil
+        let sendsBoth = hasScreen && !sendsWords && (server.isApple || model.turns.contains { $0.attachments.contains { $0.screen?.more.isEmpty == false } })
 
         let turnStart = Date()
         activeTurnStart = turnStart
@@ -485,7 +485,9 @@ final class AskController: ObservableObject {
             }
             let history = self.model.buildConversationMessages()
             let conversationMessages = sendsWords ? AskScreen.wordsOnly(history)
-                : sendsBoth ? AskScreen.withWordsForApple(history) : history
+                : sendsBoth ? (server.isApple ? AskScreen.withWordsForApple(history) : AskScreen.withWordsForScrolled(history)) : history
+            let screenNote = sendsWords ? AskScreen.textOnlyNote
+                : server.isApple && self.model.turns.last?.attachments.contains(where: AskScreen.isCutForApple) == true ? AskScreen.appleCutNote : nil
             var roundTelemetries: [AskResponseTelemetry] = []
 
             let resolvedLocation: AskLocationInfo? = shareTimeAndLocation
@@ -1019,10 +1021,11 @@ final class AskController: ObservableObject {
             do {
                 guard let shot = try await self.screenPicker.pick(choice, aroundPicture: { [weak self] in self?.onHideForPicture?($0) }) else { return }
                 let count = self.currentAttachmentList().filter { !$0.isRejected }.count
-                let item = await AskScreen.attachment(shot.image, name: shot.name, existingValidCount: count)
+                let item = await AskScreen.attachment(shot.image, more: shot.more, name: shot.name, existingValidCount: count)
                 guard chat == self.chatNumber else { return }
                 self.model.openForAttachment()
                 self.appendAttachment(item)
+                self.screenProblem = shot.note
                 if !item.isRejected { self.readWords(shot, for: item.id) }
             } catch {
                 guard chat == self.chatNumber else { return }
@@ -1036,7 +1039,7 @@ final class AskController: ObservableObject {
 
     /// Reads the words in the background, so the picture shows at once.
     private func readWords(_ shot: ScreenShot, for id: UUID) {
-        let task = Task.detached { await AskScreen.readText(shot.image) }
+        let task = Task.detached { await AskScreen.readText(shot.image, more: shot.more) }
         reading[id] = task
         Task { [weak self] in
             let words = await task.value
@@ -1047,6 +1050,7 @@ final class AskController: ObservableObject {
 
     func removeAttachment(_ id: UUID) {
         reading.removeValue(forKey: id)?.cancel()
+        screenProblem = nil
         if case .confirming(var draft) = model.state {
             draft.attachments.removeAll { $0.id == id }
             model.state = .confirming(draft)
