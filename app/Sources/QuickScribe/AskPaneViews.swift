@@ -177,6 +177,7 @@ struct AskPaneRootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) { AskPaneResizeHandles() }
         .ignoresSafeArea(.container, edges: .top)
     }
 }
