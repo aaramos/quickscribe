@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import QuickScribeCore
 @testable import QuickScribe
 
 @MainActor
@@ -11,6 +12,8 @@ final class SetupTests: XCTestCase {
         var micAsks = 0, micPages = 0, reopens = 0, finishes = 0
         var pages: [HotkeyBlock] = []
         var micReply: (@MainActor () -> Void)?
+        var ask = AskSettings()
+        var appleProblem: String?
         init(_ mic: SetupStatus.Microphone, _ hotkeys: SetupStatus.Hotkeys) {
             status = SetupStatus(microphone: mic, hotkeys: hotkeys)
         }
@@ -21,6 +24,8 @@ final class SetupTests: XCTestCase {
                 openMicrophoneSettings: { self.micPages += 1 },
                 openPermissionSettings: { self.pages.append($0) },
                 reopenApp: { self.reopens += 1 },
+                askOffer: { AskOffer(settings: self.ask, appleProblem: self.appleProblem) },
+                turnOnAsk: { self.ask.enabled = true },
                 finish: { self.finishes += 1 })
         }
     }
@@ -116,6 +121,37 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(model.step, .tryIt)
     }
 
+    // MARK: Ask
+
+    func testAskIsOfferedLastAndOnlyTurnedOnByAClick() {
+        let app = FakeApp(.allowed, .ready)
+        let model = SetupModel(actions: app.actions)
+        XCTAssertEqual(model.step, .tryIt)
+        XCTAssertEqual(model.stepCount, 5)
+        XCTAssertFalse(model.isLastStep)
+        model.goOn()
+        XCTAssertEqual(model.step, .ask)
+        XCTAssertFalse(app.ask.enabled)
+        XCTAssertEqual(model.askOffer?.answers, "Apple's model answers on this Mac.")
+        model.turnOnAsk()
+        XCTAssertTrue(app.ask.enabled)
+        XCTAssertTrue(model.askIsOn)
+        XCTAssertNotNil(model.askOffer, "its page stays until the person is done")
+    }
+
+    func testAskIsNotOfferedWhenItIsOnOrNothingCouldAnswer() {
+        XCTAssertNil(AskOffer(settings: AskSettings(enabled: true), appleProblem: nil))
+        XCTAssertNil(AskOffer(settings: AskSettings(), appleProblem: "Turn on Apple Intelligence"))
+        let studio = AskServerProfile(name: "Studio", address: "http://127.0.0.1:1234/v1")
+        XCTAssertEqual(AskOffer(settings: AskSettings(servers: [studio]), appleProblem: "off")?.answers, "Questions go to Studio.")
+
+        let app = FakeApp(.allowed, .ready)
+        app.ask.enabled = true
+        let model = SetupModel(actions: app.actions)
+        XCTAssertTrue(model.isLastStep, "setup ends with the practice")
+        XCTAssertEqual(model.stepCount, 4)
+    }
+
     // MARK: How it looks
 
     /// Every state fits the window. Set QS_SETUP_SHOTS to a folder to look at them.
@@ -130,6 +166,8 @@ final class SetupTests: XCTestCase {
             ("3-reopen", .allowed, .blocked(.needsRelaunch), { _ in }),
             ("4-try", .allowed, .ready, { $0.cleanupProblem = "Turn on Apple Intelligence in System Settings to use cleanup." }),
             ("4-done", .allowed, .ready, { $0.received("Hello, this is my first dictation.") }),
+            ("5-ask", .allowed, .ready, { $0.goOn() }),
+            ("5-ask-on", .allowed, .ready, { $0.goOn(); $0.turnOnAsk() }),
         ]
         let systems = [OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0),
                        OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)]

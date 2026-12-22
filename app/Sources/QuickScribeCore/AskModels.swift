@@ -204,13 +204,20 @@ public struct AskServerProfile: Identifiable, Codable, Equatable, Sendable {
         isLinkedToInferenceServer = try c.decodeIfPresent(Bool.self, forKey: .isLinkedToInferenceServer) ?? false
     }
 
+    /// Apple's on-device model. Always offered, never saved in the list of servers.
+    public static let apple = AskServerProfile(
+        id: UUID(uuidString: "A991E000-0000-4000-8000-000000000001")!,
+        name: "Apple (on this Mac)", address: "", defaultModel: "Apple on-device")
+
+    public var isApple: Bool { id == Self.apple.id }
+
     private var endpoint: EndpointSettings { EndpointSettings(address: address) }
 
-    public var isConfigured: Bool { !normalizedAddress.isEmpty }
+    public var isConfigured: Bool { isApple || !normalizedAddress.isEmpty }
     public var normalizedAddress: String { endpoint.normalizedAddress }
     public var apiBase: URL? { endpoint.apiBase }
     public var hostName: String { endpoint.hostName }
-    public var addressProblem: String? { endpoint.addressProblem }
+    public var addressProblem: String? { isApple ? nil : endpoint.addressProblem }
 
     public var isLocalOrTailscale: Bool {
         let host = hostName
@@ -218,7 +225,7 @@ public struct AskServerProfile: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var isCloud: Bool {
-        isConfigured && !isLocalOrTailscale
+        !isApple && isConfigured && !isLocalOrTailscale
     }
 }
 
@@ -332,14 +339,26 @@ public struct AskSettings: Codable, Equatable, Sendable {
         timeoutDefaultsVersion = try c.decodeIfPresent(Int.self, forKey: .timeoutDefaultsVersion) ?? 0
     }
 
+    /// Everything that can answer: Apple's model, then the saved servers.
+    public var choices: [AskServerProfile] { [.apple] + servers }
+
+    /// Someone who starts using Ask with no server is using Apple's model. Written down,
+    /// so adding a server later does not move their questions to it.
+    public mutating func keepAppleIfInUse() {
+        if enabled, servers.isEmpty { activeServerID = AskServerProfile.apple.id }
+    }
+
+    /// The saved choice, or the first server, or Apple's model when there is none.
     public var activeServer: AskServerProfile? {
+        if activeServerID == AskServerProfile.apple.id { return .apple }
         if let activeServerID, let found = servers.first(where: { $0.id == activeServerID }) {
             return found
         }
-        return servers.first
+        return servers.first ?? .apple
     }
 
     public var effectiveModel: String {
+        if activeServer?.isApple == true { return AskServerProfile.apple.defaultModel }
         if !activeModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return activeModel.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -347,7 +366,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
     }
 
     public var effectiveThinking: ThinkingLevel {
-        activeServer?.defaultThinking ?? defaultThinking
+        activeServer?.isApple == true ? .off : activeServer?.defaultThinking ?? defaultThinking
     }
 }
 
@@ -542,7 +561,7 @@ public final class AskSettingsStore: @unchecked Sendable {
             changed = true
         }
 
-        let activeExists = settings.activeServerID.map { id in settings.servers.contains(where: { $0.id == id }) } ?? false
+        let activeExists = settings.activeServerID.map { id in settings.choices.contains(where: { $0.id == id }) } ?? false
         if !activeExists {
             settings.activeServerID = linkedID
             changed = true

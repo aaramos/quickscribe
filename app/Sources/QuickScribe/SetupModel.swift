@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import QuickScribeCore
 
 /// What setup knows about this Mac right now.
 struct SetupStatus: Equatable {
@@ -37,14 +38,14 @@ struct SetupStatus: Equatable {
 }
 
 enum SetupStep: Int, CaseIterable {
-    case welcome, microphone, hotkeys, tryIt
+    case welcome, microphone, hotkeys, tryIt, ask
 
     func isDone(_ status: SetupStatus) -> Bool {
         switch self {
         case .welcome: return true
         case .microphone: return status.microphone == .allowed
         case .hotkeys: return status.hotkeys == .ready
-        case .tryIt: return false
+        case .tryIt, .ask: return false
         }
     }
 
@@ -58,6 +59,20 @@ enum SetupStep: Int, CaseIterable {
     /// The next step that still needs doing.
     func next(for status: SetupStatus) -> SetupStep {
         SetupStep.allCases.first { $0.rawValue > rawValue && !$0.isDone(status) } ?? .tryIt
+    }
+}
+
+/// Ask Mode, offered at the end to someone who has it off and could use it right away.
+struct AskOffer: Equatable {
+    var keys: String
+    /// Where the questions go.
+    var answers: String
+
+    init?(settings: AskSettings, appleProblem: String?) {
+        guard !settings.enabled, let server = settings.activeServer else { return nil }
+        if server.isApple, appleProblem != nil { return nil }
+        keys = settings.quickChord.plainLabel
+        answers = server.isApple ? "Apple's model answers on this Mac." : "Questions go to \(server.name)."
     }
 }
 
@@ -95,6 +110,8 @@ final class SetupModel: ObservableObject {
         var openMicrophoneSettings: () -> Void
         var openPermissionSettings: (HotkeyBlock) -> Void
         var reopenApp: () -> Void
+        var askOffer: () -> AskOffer? = { nil }
+        var turnOnAsk: () -> Void = {}
         var finish: () -> Void
     }
 
@@ -105,6 +122,9 @@ final class SetupModel: ObservableObject {
     /// Settings pages opened from here, so help for a stuck switch shows only after a try.
     @Published private(set) var visited: Set<HotkeyBlock> = []
     @Published private(set) var askingForMicrophone = false
+    /// Read once, so turning Ask on does not take its own page away.
+    @Published private(set) var askOffer: AskOffer?
+    @Published private(set) var askIsOn = false
     /// Why AI cleanup can't run, or nil.
     @Published var cleanupProblem: String?
 
@@ -117,6 +137,7 @@ final class SetupModel: ObservableObject {
         let now = actions.status()
         status = now
         step = .first(for: now)
+        askOffer = actions.askOffer()
     }
 
     func restart() {
@@ -124,6 +145,8 @@ final class SetupModel: ObservableObject {
         step = .first(for: status)
         heard = ""
         visited = []
+        askOffer = actions.askOffer()
+        askIsOn = false
     }
 
     func refresh() {
@@ -134,11 +157,14 @@ final class SetupModel: ObservableObject {
         if justReady { onHotkeysReady?() }
     }
 
-    var canContinue: Bool { step != .tryIt && step.isDone(status) }
+    /// The practice can be skipped; the permissions can't.
+    var canContinue: Bool { step == .tryIt ? askOffer != nil : step.isDone(status) }
+    var isLastStep: Bool { step == .ask || (step == .tryIt && askOffer == nil) }
+    var stepCount: Int { SetupStep.allCases.count - (askOffer == nil ? 1 : 0) }
 
     func goOn() {
         guard canContinue else { return }
-        step = step.next(for: status)
+        step = step == .tryIt ? .ask : step.next(for: status)
     }
 
     func allowMicrophone() {
@@ -158,6 +184,12 @@ final class SetupModel: ObservableObject {
     }
 
     func reopenApp() { actions.reopenApp() }
+
+    func turnOnAsk() {
+        actions.turnOnAsk()
+        askIsOn = true
+    }
+
     func finish() { actions.finish() }
 
     func received(_ text: String) { heard = text }

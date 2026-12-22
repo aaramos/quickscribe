@@ -51,10 +51,11 @@ To build the installer yourself, run `app/make_installer.sh`.
 
 ## Ask Mode (optional)
 
-QuickScribe 2.3 adds an opt-in **Ask Mode** (off by default) for talking directly to your own local, Tailscale, or HTTPS cloud OpenAI-compatible AI server—with answers streamed into a movable, resizable floating macOS widget window.
+**Ask Mode** is off until you turn it on. Hold a key, ask out loud, and the answer appears in a small floating window. Apple's model on this Mac answers with nothing to set up, or you can use your own local, Tailscale, or HTTPS cloud OpenAI-compatible AI server.
 
 - **Quick Ask:** Hold **Control + Option (⌃⌥)**, speak, and release to polish your request and stream the answer right away.
 - **Review Ask:** Hold **Control + Option + Shift (⌃⌥⇧)**, speak, and release to review, edit, or add attachments before sending.
+- **Apple's model:** Runs on this Mac and is the starting choice if you have no server. It suits quick questions, rewriting and explaining. It can get facts wrong, can't look things up unless you add a web tool, and holds only a few pages at once, so long search results are shortened and the window says so. Your existing server stays selected.
 - **Multi-turn conversations:** Follow-up questions (typed or spoken) stay right inside the open window with full session context until you close it.
 - **Adaptive Light & Dark Mode:** Follows your Mac's current appearance live.
 - **Minimalist Thinking trace:** Shows a quiet live preview while the model reasons, then folds cleanly into a single expandable summary row once the answer begins.
@@ -63,7 +64,7 @@ QuickScribe 2.3 adds an opt-in **Ask Mode** (off by default) for talking directl
 - **Response telemetry:** Shows a compact speed, token, and timing summary beneath each completed answer (with hover breakdown).
 - **Files & vision:** Attach or drag in images and text files; vision-capable models are detected automatically.
 
-Turn Ask Mode on under **Ask Settings…** in the menu bar.
+Turn Ask Mode on at the end of setup, or under **Settings…** in the menu bar.
 
 ## Updating
 
@@ -119,8 +120,12 @@ the app name and version. No words, no audio. Like any web request, it lets GitH
 your network address. When you choose Install, the app also downloads that release's
 `QuickScribe.zip` from GitHub, with the same name-and-version header.
 
+In Ask Mode, questions to Apple's model stay on this Mac. Questions to a server go to that
+server. Tools you turn on, such as web search, get what the model looks up, whichever
+model you use.
+
 If you turn on Ask Mode and **Share current time and location**, your local time and city
-(never coordinates) go to the active AI server with each question. Unless you type a
+(never coordinates) go to the active AI model or server with each question. Unless you type a
 location or allow Mac Location, the app asks `ipwho.is` for the city, at launch and as
 needed while you use Ask, and that service sees your network address.
 

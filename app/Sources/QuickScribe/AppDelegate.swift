@@ -378,6 +378,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.openPermissionSettings(block)
         },
         reopenApp: { [weak self] in self?.reopenForSetup() },
+        askOffer: { [weak self] in
+            guard let self else { return nil }
+            self.askController.ensureDefaultServerSynced()   // a server set up for dictation answers here too
+            return AskOffer(settings: self.askController.settings, appleProblem: self.askController.appleProblem)
+        },
+        turnOnAsk: { [weak self] in
+            guard let self else { return }
+            var ask = self.askController.settings
+            ask.enabled = true
+            self.askController.updateSettings(ask)
+        },
         finish: { [weak self] in
             self?.setupMemory.progress = .finished
             self?.setupWindow.close()
@@ -492,8 +503,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             askEnabled: askSettings.enabled,
             askQuickShortcutLabel: askSettings.quickChord.plainLabel,
             askServerName: askSettings.activeServer?.name,
-            askServers: askSettings.servers.map { ($0.id, $0.name) },
-            askActiveServerID: askSettings.activeServerID,
+            askServers: askSettings.choices.map { ($0.id, $0.name) },
+            askActiveServerID: askSettings.activeServer?.id,
             updateInstallable: updateInstallable,
             updateInstalling: updateInstalling)
         statusItem.menu = menuAssembly.build(state)

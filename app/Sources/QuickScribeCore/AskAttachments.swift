@@ -107,28 +107,15 @@ public struct AskAttachment: Identifiable, Equatable, Sendable {
     /// Appends valid text files as labeled fenced blocks; returns a String when no valid images exist,
     /// or an OpenAI multimodal content array when at least one valid image is present.
     public static func buildUserContent(prompt: String, attachments: [AskAttachment]) -> Any {
-        var textSections: [String] = []
-        if !prompt.isEmpty { textSections.append(prompt) }
-
         var imageParts: [[String: Any]] = []
-        for item in attachments {
-            switch item.payload {
-            case .text(let content):
-                let lang = (item.filename as NSString).pathExtension.lowercased()
-                let fence = content.contains("```") ? "````" : "```"
-                textSections.append("File: \(item.filename)\n\(fence)\(lang)\n\(content)\n\(fence)")
-            case .image(let mimeType, let data):
-                let b64 = data.base64EncodedString()
-                imageParts.append([
-                    "type": "image_url",
-                    "image_url": ["url": "data:\(mimeType);base64,\(b64)"],
-                ])
-            case .rejected:
-                continue
-            }
+        for case .image(let mimeType, let data) in attachments.map(\.payload) {
+            imageParts.append([
+                "type": "image_url",
+                "image_url": ["url": "data:\(mimeType);base64,\(data.base64EncodedString())"],
+            ])
         }
 
-        let combinedText = textSections.joined(separator: "\n\n")
+        let combinedText = textContent(prompt: prompt, attachments: attachments)
         if imageParts.isEmpty { return combinedText }
 
         var parts: [[String: Any]] = []
@@ -137,6 +124,18 @@ public struct AskAttachment: Identifiable, Equatable, Sendable {
         }
         parts.append(contentsOf: imageParts)
         return parts
+    }
+
+    /// The prompt followed by every text attachment in a fenced block.
+    static func textContent(prompt: String, attachments: [AskAttachment]) -> String {
+        var sections = prompt.isEmpty ? [] : [prompt]
+        for item in attachments {
+            guard case .text(let content) = item.payload else { continue }
+            let lang = (item.filename as NSString).pathExtension.lowercased()
+            let fence = content.contains("```") ? "````" : "```"
+            sections.append("File: \(item.filename)\n\(fence)\(lang)\n\(content)\n\(fence)")
+        }
+        return sections.joined(separator: "\n\n")
     }
 
     /// Short filename-only metadata passed to the polisher so phrasing like "explain this error"

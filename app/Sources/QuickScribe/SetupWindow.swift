@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The first-run window: microphone, hotkeys, then a practice dictation. It opens by
+/// The first-run window: microphone, hotkeys, a practice dictation, then Ask. It opens by
 /// itself only when something is missing, and any time from Check Setup… in the menu.
 @MainActor
 final class SetupWindow: NSObject, NSWindowDelegate {
@@ -95,6 +95,7 @@ struct SetupView: View {
             case .microphone: microphone
             case .hotkeys: hotkeys
             case .tryIt: tryIt
+            case .ask: ask
             }
         }
         .padding(.horizontal, 36)
@@ -166,7 +167,7 @@ struct SetupView: View {
 
     private var tryIt: some View {
         page(symbol: model.heard.isEmpty ? "text.bubble" : "checkmark.circle",
-             title: model.heard.isEmpty ? "Try it" : "You're all set",
+             title: model.heard.isEmpty ? "Try it" : (model.isLastStep ? "You're all set" : "It works"),
              text: model.heard.isEmpty
                 ? "Hold \(AppInfo.holdLabel) (Control and Command), say hello, then let go."
                 : "It works the same in any app. Look for \(AppInfo.displayName) in the menu bar for modes and settings.") {
@@ -182,6 +183,21 @@ struct SetupView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
             if let problem = model.cleanupProblem {
                 hint("\(problem) Dictation still works, without AI cleanup.")
+            }
+        }
+    }
+
+    private var ask: some View {
+        page(symbol: model.askIsOn ? "checkmark.circle" : "questionmark.bubble",
+             title: model.askIsOn ? "You're all set" : "Want to ask questions too?",
+             text: model.askIsOn
+                ? "Hold \(model.askOffer?.keys ?? "") and ask. Change it any time in Ask Settings, in the menu."
+                : "Hold \(model.askOffer?.keys ?? "") and ask out loud. The answer opens in a small window. \(model.askOffer?.answers ?? "")") {
+            if model.askIsOn {
+                done("Ask is on")
+            } else {
+                Button("Turn On Ask") { model.turnOnAsk() }.controlSize(.large)
+                hint("It's optional. You can turn it on later under Settings in the menu.")
             }
         }
     }
@@ -262,15 +278,18 @@ struct SetupView: View {
 
     private var footer: some View {
         HStack {
-            Text("Step \(model.step.rawValue + 1) of \(SetupStep.allCases.count)")
+            Text("Step \(model.step.rawValue + 1) of \(model.stepCount)")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()
-            if model.step == .tryIt {
+            if model.step == .ask {
+                Button(model.askIsOn ? "Done" : "Not Now") { model.finish() }
+                    .keyboardShortcut(.defaultAction)
+            } else if model.isLastStep {
                 Button(model.heard.isEmpty ? "Finish Without Trying" : "Done") { model.finish() }
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button("Continue") { model.goOn() }
+                Button(model.step == .tryIt && model.heard.isEmpty ? "Skip" : "Continue") { model.goOn() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canContinue)
             }

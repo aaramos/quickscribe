@@ -15,6 +15,9 @@ public enum AskLLMError: Error, Equatable, Sendable {
     case emptyReply
     case streamInterrupted(String)
     case cancelled
+    /// Apple's model could not answer; the sentence says why.
+    case onDevice(String)
+    case tooLongForApple
 
     public var title: String {
         switch self {
@@ -31,6 +34,8 @@ public enum AskLLMError: Error, Equatable, Sendable {
         case .emptyReply: return "Server returned no answer"
         case .streamInterrupted: return "Response was interrupted"
         case .cancelled: return "Cancelled"
+        case .onDevice: return "Apple's model could not answer"
+        case .tooLongForApple: return "Too long for Apple's model"
         }
     }
 
@@ -49,6 +54,8 @@ public enum AskLLMError: Error, Equatable, Sendable {
         case .emptyReply: return "The model finished without writing any visible text."
         case .streamInterrupted: return "The connection dropped mid-answer. You can retry cleanly."
         case .cancelled: return "Stopped."
+        case .onDevice(let why): return why
+        case .tooLongForApple: return "Apple's model holds only a few pages at once. Send something shorter, or pick a larger model on a server."
         }
     }
 
@@ -251,13 +258,17 @@ public struct AskStreamResult: Equatable, Sendable {
     public let toolCalls: [AskToolCall]
     public let finishReason: String?
     public let telemetry: AskResponseTelemetry?
+    /// Something the person should know about how this was answered.
+    public let note: String?
 
     public init(
         content: String,
         toolCalls: [AskToolCall] = [],
         finishReason: String? = nil,
-        telemetry: AskResponseTelemetry? = nil
+        telemetry: AskResponseTelemetry? = nil,
+        note: String? = nil
     ) {
+        self.note = note
         self.content = content
         self.toolCalls = toolCalls
         self.finishReason = finishReason
@@ -541,9 +552,11 @@ public struct InlineToolCallStreamParser: Sendable {
 /// Streaming OpenAI-compatible client for Ask mode (zero UI dependencies).
 public struct AskLLMClient: Sendable {
     private let session: URLSession
+    public let apple: any AppleAnswering
     public static let maxPolishContextChars = 1_500
 
-    public init(session: URLSession? = nil) {
+    public init(session: URLSession? = nil, apple: any AppleAnswering = AppleAnswerer()) {
+        self.apple = apple
         self.session = session ?? OpenAICompatClient.sharedSession
     }
 
@@ -677,6 +690,10 @@ public struct AskLLMClient: Sendable {
         firstSignalTimeout: TimeInterval = AskSettings.defaultFirstTokenTimeout,
         onEvent: @escaping @Sendable (AskStreamEvent) -> Void
     ) async throws -> AskStreamResult {
+        if profile.isApple {
+            return try await apple.turn(messages: messages, tools: tools, allowsToolCalls: toolChoice != "none",
+                                        rewriting: false, firstSignalTimeout: firstSignalTimeout, onEvent: onEvent)
+        }
         guard profile.isConfigured else { throw AskLLMError.noServer }
         if let problem = profile.addressProblem { throw AskLLMError.badAddress(problem) }
         guard let base = profile.apiBase else {
@@ -749,6 +766,10 @@ public struct AskLLMClient: Sendable {
             AskChatMessage(role: .system, text: systemPrompt),
             AskChatMessage(role: .user, text: userText),
         ]
+        if profile.isApple {
+            return try await apple.turn(messages: messages, tools: [], allowsToolCalls: false, rewriting: true,
+                                        firstSignalTimeout: timeout, onEvent: { _ in }).content
+        }
         let raw = try await streamChat(
             profile: profile,
             apiKey: apiKey,
@@ -770,6 +791,10 @@ public struct AskLLMClient: Sendable {
         apiKey: String?,
         timeout: TimeInterval = 10
     ) async -> AskServerTestResult {
+        if profile.isApple {
+            let problem = apple.problem()
+            return AskServerTestResult(ok: problem == nil, summary: problem ?? "Ready on this Mac.", latencyMs: nil)
+        }
         guard profile.isConfigured else {
             return AskServerTestResult(ok: false, summary: "No server address entered.", latencyMs: nil)
         }

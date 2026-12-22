@@ -110,21 +110,15 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                                      action: nil, keyEquivalent: "")
             askHint.isEnabled = false
             menu.addItem(askHint)
-            let serverTitle = state.askServerName.map { "Ask Server: \(MainMenuBuilder.shortened($0))" } ?? "Ask Server: None"
+            let serverTitle = "Ask Model: \(MainMenuBuilder.shortened(state.askServerName ?? AskServerProfile.apple.name))"
             let askItem = NSMenuItem(title: serverTitle, action: nil, keyEquivalent: "")
-            let sub = NSMenu(title: "Ask Server")
-            if state.askServers.isEmpty {
-                let empty = NSMenuItem(title: "No servers added yet", action: nil, keyEquivalent: "")
-                empty.isEnabled = false
-                sub.addItem(empty)
-            } else {
-                for server in state.askServers {
-                    let sItem = NSMenuItem(title: server.name, action: #selector(askServerTapped(_:)), keyEquivalent: "")
-                    sItem.target = self
-                    sItem.representedObject = server.id.uuidString
-                    sItem.state = state.askActiveServerID == server.id ? .on : .off
-                    sub.addItem(sItem)
-                }
+            let sub = NSMenu(title: "Ask Model")
+            for server in state.askServers {
+                let sItem = NSMenuItem(title: server.name, action: #selector(askServerTapped(_:)), keyEquivalent: "")
+                sItem.target = self
+                sItem.representedObject = server.id.uuidString
+                sItem.state = state.askActiveServerID == server.id ? .on : .off
+                sub.addItem(sItem)
             }
             askItem.submenu = sub
             menu.addItem(askItem)

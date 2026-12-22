@@ -195,6 +195,7 @@ struct AskThinkingPillView: View {
     private var label: String {
         switch status {
         case .polishing: return "Polishing…"
+        case .thinking(.off): return "Answering…"
         case .thinking(let level): return "Thinking · \(level.label)"
         case .runningTool(let toolLabel): return toolLabel
         case .streamingMinimized: return "Answering…"
@@ -297,8 +298,8 @@ struct AskConfirmSheetView: View {
             HStack(spacing: 8) {
                 ServerModelPickerPill(controller: controller)
                 Spacer(minLength: 4)
-                ThinkingPickerPill(controller: controller)
-                WebToolsTogglePill(controller: controller)
+                if controller.offersThinking { ThinkingPickerPill(controller: controller) }
+                if controller.offersTools { WebToolsTogglePill(controller: controller) }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -538,8 +539,8 @@ struct AskConversationPaneView: View {
         HStack(spacing: 8) {
             ServerModelPickerPill(controller: controller)
             Spacer(minLength: 4)
-            ThinkingPickerPill(controller: controller)
-            WebToolsTogglePill(controller: controller)
+            if controller.offersThinking { ThinkingPickerPill(controller: controller) }
+            if controller.offersTools { WebToolsTogglePill(controller: controller) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
@@ -595,7 +596,7 @@ struct AskConversationPaneView: View {
                         onPasteImage: { controller.addPastedImage($0) }
                     )
 
-                    ThinkingPickerPill(controller: controller, compact: true)
+                    if controller.offersThinking { ThinkingPickerPill(controller: controller, compact: true) }
 
                     Button(action: sendComposer) {
                         Image(systemName: "arrow.up")
@@ -668,6 +669,13 @@ private struct TurnView: View {
     @ObservedObject var controller: AskController
     let turn: AskTurn
     let isLast: Bool
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -782,6 +790,22 @@ private struct TurnView: View {
                 if !turn.isStreaming, let telemetry = turn.telemetry, !telemetry.summaryLine.isEmpty {
                     ResponseTelemetryView(telemetry: telemetry)
                         .padding(.top, 2)
+                }
+
+                if !turn.isStreaming, let note = turn.note {
+                    caption(note)
+                }
+
+                if isLast, !turn.isStreaming, !turn.response.isEmpty, turn.serverName == AskServerProfile.apple.name {
+                    caption("Answered on this Mac. Apple's model can get facts wrong.")
+                    if !controller.hasEnabledMCPServer {
+                        HStack(spacing: 4) {
+                            caption("It can't look things up.")
+                            Button("Add a web tool…") { controller.openSettings() }
+                                .buttonStyle(.link)
+                                .font(.system(size: 11.5))
+                        }
+                    }
                 }
 
                 if isLast && !turn.isStreaming && !turn.response.isEmpty {
@@ -1270,9 +1294,9 @@ struct AskErrorCardView: View {
                         .buttonStyle(AskSecondaryPillButtonStyle())
                     }
 
-                    if error.canSwitchServer && controller.settings.servers.count > 1 {
+                    if error.canSwitchServer && controller.canSwitchServer {
                         Menu("Switch Server") {
-                            ForEach(controller.settings.servers) { server in
+                            ForEach(controller.settings.choices) { server in
                                 Button(server.name) {
                                     controller.selectServer(server.id)
                                 }
@@ -1446,6 +1470,11 @@ private struct ServerModelPickerPill: View {
 
     var body: some View {
         Menu {
+            Button {
+                controller.selectServer(AskServerProfile.apple.id)
+            } label: {
+                Label(AskServerProfile.apple.name, systemImage: controller.usesApple ? "checkmark" : "")
+            }
             ForEach(controller.settings.servers) { server in
                 Section(server.name + (server.isCloud ? " (Cloud)" : "")) {
                     let models = controller.cachedModels[server.id]?.filter { ModelCatalog.kind(of: $0) == .cleanup } ?? []

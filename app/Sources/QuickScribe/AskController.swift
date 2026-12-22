@@ -99,6 +99,7 @@ final class AskController: ObservableObject {
     /// Resolves the API key for a profile. For the linked default server, lazily falls back
     /// to QuickScribe's main Inference server key without ever exposing it to added servers.
     func resolvedAPIKey(for profile: AskServerProfile) -> String? {
+        guard !profile.isApple else { return nil }
         if let profileKey = store.apiKey(for: profile.id) {
             return profileKey
         }
@@ -109,24 +110,42 @@ final class AskController: ObservableObject {
     /// Ensures the linked default server stays synced with QuickScribe's configured Inference server.
     func ensureDefaultServerSynced() {
         guard let endpointStore else { return }
-        let synced = store.syncWithConfiguredEndpoint(endpointStore.load())
+        var synced = store.syncWithConfiguredEndpoint(endpointStore.load())
+        keepAppleIfInUse(&synced)
         settings = synced
         if model.state == .hidden {
             model.activeThinking = synced.effectiveThinking
         }
     }
 
+    private func keepAppleIfInUse(_ settings: inout AskSettings) {
+        let before = settings
+        settings.keepAppleIfInUse()
+        if settings != before { store.save(settings) }
+    }
+
     var activeServer: AskServerProfile? { settings.activeServer }
+    /// Why Apple's model can't answer, or nil.
+    var appleProblem: String? { client.apple.problem() }
+    var usesApple: Bool { activeServer?.isApple == true }
+    /// Another place to send the question, for the error card.
+    var canSwitchServer: Bool { settings.choices.count > 1 }
+    /// Apple's model has thinking of neither kind, so there is nothing to set.
+    var offersThinking: Bool { !usesApple }
+    /// With no server there is one button fewer to wonder about.
+    var offersTools: Bool { !usesApple || hasEnabledMCPServer }
     var activeModelName: String { settings.effectiveModel }
 
     var activeServerDisplayName: String {
         guard let server = activeServer else { return "No Server" }
+        if server.isApple { return server.name }
         let modelName = activeModelName.isEmpty ? "No Model" : activeModelName
         return "\(server.name) · \(shortModelName(modelName))"
     }
 
     var isCurrentModelVisionCapable: Bool {
         guard let server = activeServer else { return false }
+        if server.isApple { return client.apple.seesImages }
         let id = activeModelName
         guard !id.isEmpty else { return false }
         let override = server.visionOverrides[id]
@@ -162,7 +181,9 @@ final class AskController: ObservableObject {
         onStateChanged?(model.state)
     }
 
-    func updateSettings(_ updated: AskSettings) {
+    func updateSettings(_ changed: AskSettings) {
+        var updated = changed
+        updated.keepAppleIfInUse()
         settings = updated
         store.save(updated)
         model.activeThinking = updated.effectiveThinking
@@ -193,7 +214,7 @@ final class AskController: ObservableObject {
                 rawTranscript: trimmed,
                 canRetry: false,
                 canSendAsIs: false,
-                canSwitchServer: settings.servers.count > 1,
+                canSwitchServer: canSwitchServer,
                 canStartNewChat: false,
                 pointsToAPIKey: false
             ))
@@ -232,7 +253,7 @@ final class AskController: ObservableObject {
                     rawTranscript: trimmed,
                     canRetry: false,
                     canSendAsIs: false,
-                    canSwitchServer: self.settings.servers.count > 1,
+                    canSwitchServer: self.canSwitchServer,
                     canStartNewChat: false,
                     pointsToAPIKey: false
                 ))
@@ -484,7 +505,8 @@ final class AskController: ObservableObject {
             messages.append(contentsOf: conversationMessages)
 
             do {
-                let maxRounds = 7
+                // Each round's results have to share Apple's small limit.
+                let maxRounds = server.isApple ? 4 : 7
                 for round in 0..<maxRounds {
                     guard self.requestGeneration == gen, !Task.isCancelled else { return }
                     let isFinalRound = (round == maxRounds - 1)
@@ -585,7 +607,7 @@ final class AskController: ObservableObject {
                         self.activeTurnFirstSignal = nil
                         self.activeThinkingStart = nil
                         self.activeThinkingAccumulated = 0
-                        self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs)
+                        self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs, note: result.note)
                         self.notifyState()
                         return
                     }
@@ -860,10 +882,13 @@ final class AskController: ObservableObject {
     // MARK: - Inline controls
 
     func selectServer(_ id: UUID) {
-        guard let server = settings.servers.first(where: { $0.id == id }) else { return }
+        guard let server = settings.choices.first(where: { $0.id == id }) else { return }
+        let wasApple = usesApple
         settings.activeServerID = id
-        settings.activeModel = server.defaultModel
-        if let serverThinking = server.defaultThinking {
+        settings.activeModel = server.isApple ? "" : server.defaultModel
+        if server.isApple || wasApple {
+            model.activeThinking = settings.effectiveThinking
+        } else if let serverThinking = server.defaultThinking {
             model.activeThinking = serverThinking
         }
         store.save(settings)
@@ -873,6 +898,7 @@ final class AskController: ObservableObject {
     }
 
     func selectModel(_ modelID: String) {
+        guard !usesApple else { return }
         settings.activeModel = modelID
         if let idx = settings.servers.firstIndex(where: { $0.id == activeServer?.id }) {
             settings.servers[idx].defaultModel = modelID
@@ -1036,7 +1062,7 @@ final class AskController: ObservableObject {
             rawTranscript: savedPrompt,
             canRetry: false,
             canSendAsIs: false,
-            canSwitchServer: settings.servers.count > 1,
+            canSwitchServer: canSwitchServer,
             canStartNewChat: false,
             pointsToAPIKey: false
         ))

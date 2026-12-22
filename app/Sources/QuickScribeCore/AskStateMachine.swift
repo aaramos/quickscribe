@@ -35,6 +35,8 @@ public struct AskTurn: Identifiable, Equatable, Sendable {
     public var thinkingText: String
     public var isThinking: Bool
     public var thinkingDurationSeconds: TimeInterval?
+    /// Something the person should know about how this was answered.
+    public var note: String?
 
     public init(
         id: UUID = UUID(),
@@ -263,6 +265,7 @@ public struct AskConversationState: Equatable, Sendable {
         turns[idx].response = ""
         turns[idx].toolActivities = []
         turns[idx].telemetry = nil
+        turns[idx].note = nil
         turns[idx].thinkingText = ""
         turns[idx].isThinking = false
         turns[idx].thinkingDurationSeconds = nil
@@ -358,9 +361,10 @@ public struct AskConversationState: Equatable, Sendable {
         turns[turns.count - 1].response = ""
     }
 
-    public mutating func finishStream(telemetry: AskResponseTelemetry? = nil, thinkingDuration: TimeInterval? = nil) {
+    public mutating func finishStream(telemetry: AskResponseTelemetry? = nil, thinkingDuration: TimeInterval? = nil, note: String? = nil) {
         if !turns.isEmpty {
             let idx = turns.count - 1
+            turns[idx].note = note
             turns[idx].isStreaming = false
             turns[idx].isThinking = false
             turns[idx].telemetry = telemetry
