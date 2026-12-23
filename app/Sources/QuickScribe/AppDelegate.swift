@@ -280,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // anyone is asked for anything.
         var tries = 0
         let reopened = setupMemory.reopenedForHotkeys
+        let refusedAtLaunch = HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeDenied
         if let missing = HotkeyBlock.missingPermission() { showHotkeyBlock(missing) }
         NSLog("QuickScribe: waiting timer started (checks every 2 s)")
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
@@ -310,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.rebuildMenu()
                 } else {
                     tries += 1
-                    guard let block = HotkeyBlock.afterFailedStart(tries: tries, reopened: reopened) else { return }
+                    guard let block = HotkeyBlock.afterFailedStart(refusedAtLaunch: refusedAtLaunch, tries: tries, reopened: reopened) else { return }
                     if block == .needsRelaunch {
                         self.setupMemory.reopenedForHotkeys = true
                         // Trusted but tap refused (tccd cache race): force an

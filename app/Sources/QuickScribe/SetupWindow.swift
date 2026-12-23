@@ -153,7 +153,7 @@ struct SetupView: View {
             }
         case .blocked(.inputMonitoring):
             page(symbol: "keyboard", title: "One more permission",
-                 text: "Turn on \(AppInfo.displayName) under Input Monitoring too. The hotkey stays off without it.") {
+                 text: "Turn on \(AppInfo.displayName) under Input Monitoring too. Some hotkeys don't work without it.") {
                 permission(.inputMonitoring, button: "Open Settings")
             }
         case .blocked(.needsRelaunch):

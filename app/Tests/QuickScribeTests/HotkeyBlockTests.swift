@@ -7,6 +7,24 @@ final class HotkeyBlockTests: XCTestCase {
         XCTAssertEqual(HotkeyManager.tapOptions(inputMonitoringGranted: true), .listenOnly, "a Mac that works stays as it is")
     }
 
+    /// Seen on 27.3 with Input Monitoring refused: the tap was on, but only for ⌃ and ⌘.
+    func testAListenerThatMissesOrdinaryKeysIsNotReady() {
+        XCTAssertFalse(HotkeyManager.hearsEveryKey([4096]))
+        XCTAssertTrue(HotkeyManager.hearsEveryKey([5120]))
+        XCTAssertTrue(HotkeyManager.hearsEveryKey([4096, 5120]))
+        XCTAssertTrue(HotkeyManager.hearsEveryKey([]), "macOS didn't say, so don't raise an alarm")
+    }
+
+    func testARefusalFromBeforeSkipsThePointlessReopen() {
+        func next(_ tries: Int, granted: Bool = false) -> HotkeyBlock? {
+            HotkeyBlock.afterFailedStart(accessibilityGranted: true, inputMonitoringGranted: granted,
+                                         refusedAtLaunch: true, tries: tries, reopened: false)
+        }
+        XCTAssertNil(next(1))
+        XCTAssertEqual(next(HotkeyBlock.startTries), .inputMonitoring)
+        XCTAssertEqual(next(HotkeyBlock.startTries, granted: true), .needsRelaunch)
+    }
+
     func testAFailedStartRetriesThenReopensAndAsksForInputMonitoringLast() {
         func next(_ accessibility: Bool = true, monitoring: Bool = false, tries: Int, reopened: Bool = false) -> HotkeyBlock? {
             HotkeyBlock.afterFailedStart(accessibilityGranted: accessibility, inputMonitoringGranted: monitoring,

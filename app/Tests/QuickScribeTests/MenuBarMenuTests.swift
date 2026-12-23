@@ -565,7 +565,7 @@ final class MenuBarMenuTests: XCTestCase {
                 hotkeysOff: true, hotkeyBlock: block, cleanupProblem: nil, recording: false, profile: "polish",
                 snapshot: models.snapshot(), updateVersion: nil,
                 speechModel: s.speechModel, cleanupModel: s.cleanupModel)
-            return try XCTUnwrap(app.build(state).items.first { $0.title.contains("Hotkeys off") })
+            return try XCTUnwrap(app.build(state).items.first { $0.title.localizedCaseInsensitiveContains("hotkeys off") })
         }
         for (block, name) in [(HotkeyBlock.accessibility, HotkeyBlock.accessibilityName), (.inputMonitoring, "Input Monitoring")] {
             let item = try warning(block)

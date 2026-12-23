@@ -218,7 +218,7 @@ final class HotkeyManager {
         // grant take effect without a relaunch.
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: true)
-            if CGEvent.tapIsEnabled(tap: tap) {
+            if CGEvent.tapIsEnabled(tap: tap), Self.hearsEveryKey() {
                 tapLive = HotkeyBlock.missingPermission() == nil
                 return tapLive
             }
@@ -229,10 +229,6 @@ final class HotkeyManager {
             tapLive = false
             return false
         }
-        let mask: CGEventMask =
-            (1 << CGEventType.flagsChanged.rawValue) |
-            (1 << CGEventType.keyDown.rawValue)
-
         let callback: CGEventTapCallBack = { _, type, event, refcon in
             let me = Unmanaged<HotkeyManager>.fromOpaque(refcon!).takeUnretainedValue()
             // Answer macOS at once: with an active tap, every key waits for this.
@@ -244,7 +240,7 @@ final class HotkeyManager {
         // which pasting needs anyway, for an active one. So one permission is enough.
         let options = Self.tapOptions(inputMonitoringGranted: HotkeyBlock.inputMonitoringAccess == kIOHIDAccessTypeGranted)
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                           options: options, eventsOfInterest: mask,
+                                           options: options, eventsOfInterest: Self.wantedEvents,
                                            callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
             Self.log.notice("tap not created: \(Self.facts(options), privacy: .public)")
             tapLive = false
@@ -257,13 +253,34 @@ final class HotkeyManager {
         // Without permission, tapCreate can still succeed and the listener then
         // sits off, receiving nothing, so both checks are needed before saying it works.
         CGEvent.tapEnable(tap: tap, enable: true)
-        tapLive = HotkeyBlock.missingPermission() == nil && CGEvent.tapIsEnabled(tap: tap)
+        // Where Input Monitoring is refused, macOS hands over an enabled tap that gets ⌃ and
+        // ⌘ but no ordinary keys: holding works, ⌃⌘1 and canceling with a key don't.
+        // It stays in place, because holding is better than nothing, but isn't called live.
+        tapLive = HotkeyBlock.missingPermission() == nil && CGEvent.tapIsEnabled(tap: tap) && Self.hearsEveryKey()
         if tapLive {
             Self.log.notice("tap live: \(Self.facts(options), privacy: .public)")
         } else {
-            Self.log.notice("tap created but off: \(Self.facts(options), privacy: .public)")
+            Self.log.notice("tap created but off or partly deaf: \(Self.facts(options), privacy: .public)")
         }
         return tapLive
+    }
+
+    static let wantedEvents: CGEventMask =
+        (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
+
+    /// What macOS really gave this app, which can be less than it asked for.
+    private static func hearsEveryKey() -> Bool {
+        var count: UInt32 = 0
+        guard CGGetEventTapList(0, nil, &count) == .success, count > 0 else { return true }   // can't tell
+        var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count))
+        guard CGGetEventTapList(count, &taps, &count) == .success else { return true }
+        let own = taps.prefix(Int(count)).filter { $0.tappingProcess == getpid() }.map(\.eventsOfInterest)
+        return hearsEveryKey(own)
+    }
+
+    /// `masks` are this app's own taps. None listed means macOS didn't say.
+    static func hearsEveryKey(_ masks: [CGEventMask]) -> Bool {
+        masks.isEmpty || masks.contains { $0 & wantedEvents == wantedEvents }
     }
 
     static func tapOptions(inputMonitoringGranted: Bool) -> CGEventTapOptions {

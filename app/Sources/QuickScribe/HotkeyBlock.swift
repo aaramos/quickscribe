@@ -22,17 +22,18 @@ enum HotkeyBlock: Equatable {
 
     /// What to say once the listener was tried and did not start, or nil to try again.
     /// Reopening costs a click, Input Monitoring a trip to Settings, so that comes last.
+    /// Reopening can't undo a refusal that was already there when the app opened.
     static func afterFailedStart(accessibilityGranted: Bool, inputMonitoringGranted: Bool,
-                                 tries: Int, reopened: Bool) -> HotkeyBlock? {
+                                 refusedAtLaunch: Bool = false, tries: Int, reopened: Bool) -> HotkeyBlock? {
         if !accessibilityGranted { return .accessibility }
         if tries < startTries { return nil }
-        return inputMonitoringGranted || !reopened ? .needsRelaunch : .inputMonitoring
+        return inputMonitoringGranted || !(reopened || refusedAtLaunch) ? .needsRelaunch : .inputMonitoring
     }
 
-    static func afterFailedStart(tries: Int, reopened: Bool) -> HotkeyBlock? {
+    static func afterFailedStart(refusedAtLaunch: Bool, tries: Int, reopened: Bool) -> HotkeyBlock? {
         afterFailedStart(accessibilityGranted: AXIsProcessTrusted(),
                          inputMonitoringGranted: inputMonitoringAccess == kIOHIDAccessTypeGranted,
-                         tries: tries, reopened: reopened)
+                         refusedAtLaunch: refusedAtLaunch, tries: tries, reopened: reopened)
     }
 
     /// Granted, denied, or unknown when macOS has never been asked.
@@ -67,7 +68,7 @@ enum HotkeyBlock: Equatable {
         case .accessibility:
             return "Hotkeys are off. If \(AppInfo.displayName) already looks on in Settings, remove it and add it again."
         case .inputMonitoring:
-            return "Hotkeys are off. Turn on \(AppInfo.displayName) under Input Monitoring in Settings."
+            return "Some hotkeys are off. Allow \(AppInfo.displayName) under Input Monitoring in Settings."
         case .needsRelaunch:
             return "Hotkeys are off. Quit and reopen \(AppInfo.displayName) to turn them on."
         }
@@ -79,7 +80,7 @@ enum HotkeyBlock: Equatable {
     var menuTitle: String {
         switch self {
         case .accessibility: return "⚠ Hotkeys off: allow \(Self.accessibilityName)"
-        case .inputMonitoring: return "⚠ Hotkeys off: allow Input Monitoring"
+        case .inputMonitoring: return "⚠ Some hotkeys off: allow Input Monitoring"
         case .needsRelaunch: return "⚠ Hotkeys off: quit and reopen \(AppInfo.displayName)"
         }
     }
