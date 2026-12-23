@@ -68,7 +68,7 @@ if [[ "$NOTARIZE" == 1 ]]; then
         exit 1; }
 fi
 
-./build_app.sh
+TEST_APP=0 ./build_app.sh
 
 echo "==> checking the signature"
 codesign --verify --strict --deep "$APP"

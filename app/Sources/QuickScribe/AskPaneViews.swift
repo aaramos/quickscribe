@@ -195,6 +195,7 @@ struct AskThinkingPillView: View {
     private var label: String {
         switch status {
         case .polishing: return "Polishing…"
+        case .thinking(.off): return "Answering…"
         case .thinking(let level): return "Thinking · \(level.label)"
         case .runningTool(let toolLabel): return toolLabel
         case .streamingMinimized: return "Answering…"
@@ -297,8 +298,8 @@ struct AskConfirmSheetView: View {
             HStack(spacing: 8) {
                 ServerModelPickerPill(controller: controller)
                 Spacer(minLength: 4)
-                ThinkingPickerPill(controller: controller)
-                WebToolsTogglePill(controller: controller)
+                if controller.offersThinking { ThinkingPickerPill(controller: controller) }
+                if controller.offersTools { WebToolsTogglePill(controller: controller) }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -351,7 +352,7 @@ struct AskConfirmSheetView: View {
                             onCancel: { controller.cancelConfirm() },
                             onPasteImage: { controller.addPastedImage($0) }
                         )
-                        .frame(minHeight: 110, maxHeight: 240)
+                        .frame(minHeight: 90, maxHeight: draft.attachments.isEmpty ? 240 : 100)
                         .padding(8)
                         .background(
                             RoundedRectangle(cornerRadius: AskStyle.innerCorner)
@@ -362,6 +363,9 @@ struct AskConfirmSheetView: View {
                                 .strokeBorder(AskStyle.accent.opacity(0.65), lineWidth: 1.5)
                         )
                     }
+
+                    AddScreenMenu(controller: controller)
+                    ScreenNotes(controller: controller)
 
                     if !draft.attachments.isEmpty {
                         AttachmentChipRow(controller: controller, attachments: draft.attachments)
@@ -538,8 +542,8 @@ struct AskConversationPaneView: View {
         HStack(spacing: 8) {
             ServerModelPickerPill(controller: controller)
             Spacer(minLength: 4)
-            ThinkingPickerPill(controller: controller)
-            WebToolsTogglePill(controller: controller)
+            if controller.offersThinking { ThinkingPickerPill(controller: controller) }
+            if controller.offersTools { WebToolsTogglePill(controller: controller) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
@@ -577,7 +581,12 @@ struct AskConversationPaneView: View {
                         .padding(.horizontal, 16)
                 }
 
+                ScreenNotes(controller: controller)
+                    .padding(.horizontal, 16)
+
                 HStack(spacing: 8) {
+                    AddScreenMenu(controller: controller, compact: true)
+
                     Button(action: openFilePicker) {
                         Image(systemName: "plus")
                             .font(.system(size: 14, weight: .medium))
@@ -589,13 +598,13 @@ struct AskConversationPaneView: View {
 
                     ComposerTextField(
                         text: $composerText,
-                        placeholder: "Type a follow-up, or hold \(controller.settings.quickChord.plainLabel) to speak",
+                        placeholder: "\(controller.model.turns.isEmpty ? "Ask a question" : "Type a follow-up"), or hold \(controller.settings.quickChord.plainLabel) to speak",
                         onFocus: onRequestFocus,
                         onSubmit: sendComposer,
                         onPasteImage: { controller.addPastedImage($0) }
                     )
 
-                    ThinkingPickerPill(controller: controller, compact: true)
+                    if controller.offersThinking { ThinkingPickerPill(controller: controller, compact: true) }
 
                     Button(action: sendComposer) {
                         Image(systemName: "arrow.up")
@@ -669,6 +678,13 @@ private struct TurnView: View {
     let turn: AskTurn
     let isLast: Bool
 
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Prompt card
@@ -703,7 +719,8 @@ private struct TurnView: View {
                 if !turn.attachments.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(turn.attachments) { item in
-                            Label(item.filename, systemImage: item.isImage ? "photo" : "doc.text")
+                            Label(item.filename, systemImage: item.screen != nil ? "macwindow" : item.isImage ? "photo" : "doc.text")
+                                .lineLimit(1)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 8)
@@ -782,6 +799,22 @@ private struct TurnView: View {
                 if !turn.isStreaming, let telemetry = turn.telemetry, !telemetry.summaryLine.isEmpty {
                     ResponseTelemetryView(telemetry: telemetry)
                         .padding(.top, 2)
+                }
+
+                if !turn.isStreaming, let note = turn.note {
+                    caption(note)
+                }
+
+                if isLast, !turn.isStreaming, !turn.response.isEmpty, turn.serverName == AskServerProfile.apple.name {
+                    caption("Answered on this Mac. Apple's model can get facts wrong.")
+                    if !controller.hasEnabledMCPServer {
+                        HStack(spacing: 4) {
+                            caption("It can't look things up.")
+                            Button("Add a web tool…") { controller.openSettings() }
+                                .buttonStyle(.link)
+                                .font(.system(size: 11.5))
+                        }
+                    }
                 }
 
                 if isLast && !turn.isStreaming && !turn.response.isEmpty {
@@ -1270,9 +1303,9 @@ struct AskErrorCardView: View {
                         .buttonStyle(AskSecondaryPillButtonStyle())
                     }
 
-                    if error.canSwitchServer && controller.settings.servers.count > 1 {
+                    if error.canSwitchServer && controller.canSwitchServer {
                         Menu("Switch Server") {
-                            ForEach(controller.settings.servers) { server in
+                            ForEach(controller.settings.choices) { server in
                                 Button(server.name) {
                                     controller.selectServer(server.id)
                                 }
@@ -1446,6 +1479,11 @@ private struct ServerModelPickerPill: View {
 
     var body: some View {
         Menu {
+            Button {
+                controller.selectServer(AskServerProfile.apple.id)
+            } label: {
+                Label(AskServerProfile.apple.name, systemImage: controller.usesApple ? "checkmark" : "")
+            }
             ForEach(controller.settings.servers) { server in
                 Section(server.name + (server.isCloud ? " (Cloud)" : "")) {
                     let models = controller.cachedModels[server.id]?.filter { ModelCatalog.kind(of: $0) == .cleanup } ?? []
@@ -1531,6 +1569,47 @@ private struct ThinkingPickerPill: View {
     }
 }
 
+/// "Entire Screen" or "Pick a Window". macOS shows its own picker next.
+private struct AddScreenMenu: View {
+    @ObservedObject var controller: AskController
+    var compact = false
+
+    var body: some View {
+        Menu {
+            Button("Entire Screen…") { controller.addScreen(.entireScreen) }
+            Button("Pick a Window…") { controller.addScreen(.window) }
+            Button("Whole Window (Scrolls)…") { controller.addScreen(.wholeWindow) }
+        } label: {
+            if compact {
+                Image(systemName: "macwindow.badge.plus")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+            } else {
+                Label("Add screen", systemImage: "macwindow.badge.plus")
+                    .font(.system(size: 12, weight: .medium))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Add a picture of your screen or a window")
+        .accessibilityLabel("Add screen")
+    }
+}
+
+private struct ScreenNotes: View {
+    @ObservedObject var controller: AskController
+
+    var body: some View {
+        if let problem = controller.screenProblem {
+            Text(problem).font(.system(size: 11.5)).foregroundStyle(.orange)
+        }
+        if let notice = controller.earlierScreenNotice {
+            Text(notice).font(.system(size: 11.5)).foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct AttachmentChipRow: View {
     @ObservedObject var controller: AskController
     let attachments: [AskAttachment]
@@ -1540,13 +1619,31 @@ private struct AttachmentChipRow: View {
             HStack(spacing: 8) {
                 ForEach(attachments) { item in
                     HStack(spacing: 6) {
-                        Image(systemName: item.isImage ? "photo" : "doc.text")
-                            .font(.system(size: 12))
-                            .foregroundStyle(item.isRejected ? .red : .secondary)
+                        if let screen = item.screen, let picture = NSImage(data: screen.thumbnail) {
+                            Image(nsImage: picture)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: 96, maxHeight: 60)
+                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                                .accessibilityLabel("Picture of \(item.filename)")
+                        } else {
+                            Image(systemName: item.isImage ? "photo" : "doc.text")
+                                .font(.system(size: 12))
+                                .foregroundStyle(item.isRejected ? .red : .secondary)
+                        }
 
-                        Text(item.filename)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.filename)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                                .frame(maxWidth: 240, alignment: .leading)
+                                .fixedSize(horizontal: true, vertical: false)
+                            if item.screen != nil, !item.isRejected {
+                                Text(controller.screenDestination)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
 
                         if let reason = item.rejectionReason {
                             Text(reason)
@@ -1560,7 +1657,7 @@ private struct AttachmentChipRow: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(Capsule().fill(AskStyle.visionGreen.opacity(0.14)))
-                            } else {
+                            } else if item.needsVision {
                                 Text("No vision")
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(.orange)

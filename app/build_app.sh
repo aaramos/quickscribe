@@ -9,6 +9,21 @@ cd "$(dirname "$0")"
 APP_NAME=$(sed -n 's/.*static let displayName = "\(.*\)"/\1/p' Sources/QuickScribe/AppInfo.swift)
 BUNDLE_ID=$(sed -n 's/.*static let bundleID = "\(.*\)"/\1/p' Sources/QuickScribe/AppInfo.swift)
 VERSION=$(sed -n 's/.*static let version = "\(.*\)"/\1/p' Sources/QuickScribe/AppInfo.swift)
+
+# Without a certificate every build looks like a new app to macOS. Under the real name and
+# id that would throw away the real app's permissions and make macOS ask about its saved
+# keys, so such a build is "QuickScribe Test" instead, with its own of each.
+# TEST_APP=1 or TEST_APP=0 decides it either way.
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY-}"
+if [[ -z "$CODESIGN_IDENTITY" || "$CODESIGN_IDENTITY" == "-" ]]; then TEST_APP="${TEST_APP:-1}"; fi
+BUILD_OPTS=()
+BUILD_DIR=".build"
+if [[ "${TEST_APP:-0}" == 1 ]]; then
+    APP_NAME="QuickScribe Test"       # AppInfo.swift has the same pair
+    BUNDLE_ID="local.quickscribe.test"
+    BUILD_DIR=".build/test-app"
+    BUILD_OPTS=(--scratch-path "$BUILD_DIR" -Xswiftc -DQUICKSCRIBE_TEST)
+fi
 [[ -n "$APP_NAME" && -n "$BUNDLE_ID" && -n "$VERSION" ]] || { echo "FATAL: could not read name/bundle id/version from AppInfo.swift" >&2; exit 1; }
 
 # The build number counts the commits behind this source, so every release build
@@ -19,9 +34,9 @@ COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [[ "$COMMIT" != unknown ]] && ! git diff --quiet HEAD -- . 2>/dev/null; then COMMIT="$COMMIT+"; fi
 
 echo "==> swift build -c release"
-swift build -c release --product QuickScribe
+swift build -c release --product QuickScribe ${BUILD_OPTS[@]+"${BUILD_OPTS[@]}"}
 
-BIN=".build/release/QuickScribe"
+BIN="$BUILD_DIR/release/QuickScribe"
 APP="build/${APP_NAME}.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
@@ -92,11 +107,9 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc by default, so a build carries nobody's name. Every ad-hoc rebuild looks like a
-# new app to macOS, which drops its Microphone and Accessibility grants. To keep them while
-# developing, set CODESIGN_IDENTITY to a signing certificate of your own.
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY-}"
-
+# Ad-hoc by default, so a build carries nobody's name. Every ad-hoc rebuild loses the
+# permissions given to QuickScribe Test. To keep them while developing, use TEST_APP=1
+# with CODESIGN_IDENTITY set to a signing certificate of your own.
 ENT_FILE="$(mktemp).entitlements"
 cat > "$ENT_FILE" <<ENT
 <?xml version="1.0" encoding="UTF-8"?>

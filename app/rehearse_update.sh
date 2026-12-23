@@ -77,7 +77,7 @@ make_copy() {
         -e "s/static let version = \".*\"/static let version = \"$version\"/" \
         "$dest/Sources/QuickScribe/AppInfo.swift"
     echo "==> building $NAME $version"
-    (cd "$dest" && ./build_app.sh >"$WORK/build-$version.log" 2>&1) \
+    (cd "$dest" && TEST_APP=0 ./build_app.sh >"$WORK/build-$version.log" 2>&1) \
         || { echo "FATAL: build $version failed, see $WORK/build-$version.log" >&2; exit 1; }
 }
 make_copy "$OLD"

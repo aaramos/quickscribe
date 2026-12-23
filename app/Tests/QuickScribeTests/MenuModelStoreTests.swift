@@ -71,6 +71,39 @@ final class MenuModelStoreTests: XCTestCase {
         }
     }
 
+    // MARK: - A key macOS won't hand over without asking
+
+    private final class LockedSecrets: SecretStoring, @unchecked Sendable {
+        var allows = false, asks = 0
+        func secret() -> String? { asks += 1; return allows ? "k" : nil }
+        func setSecret(_ value: String?) throws {}
+        func quietSecret() -> QuietSecret { .needsApproval }
+    }
+
+    func testALockedKeyWaitsForAClickAndNeverAsksByItself() async {
+        let locked = LockedSecrets()
+        let store = EndpointSettingsStore(defaults: defaults, secrets: locked)
+        store.save(EndpointSettings(address: "http://127.0.0.1:1234/v1"))
+        let caller = Caller()
+        let menu = MenuModelStore(endpointStore: store, fetch: caller.make())
+        menu.refreshIfUseful()
+        await waitUntil { menu.keyNeedsApproval && !menu.fetching }
+        menu.refreshIfUseful()
+        await waitUntil { !menu.fetching }
+        XCTAssertEqual(locked.asks, 0, "launch and an opening menu never bring up a window")
+        XCTAssertTrue(caller.seen.isEmpty, "the server isn't called without its key")
+        XCTAssertTrue(menu.snapshot().speech.keyWaiting)
+
+        menu.allowSavedKey()
+        XCTAssertEqual(locked.asks, 1)
+        XCTAssertTrue(menu.keyNeedsApproval, "refused: it stays on offer")
+        locked.allows = true
+        menu.allowSavedKey()
+        await waitUntil { !caller.seen.isEmpty && !menu.fetching }
+        XCTAssertFalse(menu.keyNeedsApproval)
+        XCTAssertEqual(caller.seen.first?.key, "k")
+    }
+
     // MARK: - Y2: what the lists contain
 
     func testNoAddressShowsAppleNativeOnlyAndNeverOpensTheKeychain() async {

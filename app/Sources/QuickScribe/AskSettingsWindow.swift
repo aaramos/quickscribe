@@ -35,7 +35,7 @@ final class AskSettingsWindow {
     }
 }
 
-private struct AskSettingsView: View {
+struct AskSettingsView: View {
     @ObservedObject var controller: AskController
     @State private var draft: AskSettings
     @State private var selectedServerID: UUID?
@@ -253,51 +253,44 @@ private struct AskSettingsView: View {
     private var serversSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Saved AI Servers")
+                Text("AI Models and Servers")
                     .font(.headline)
                 Spacer()
                 Button("+ Add Server") { addServer() }
             }
 
-            Text("Add this Mac, your Mac Studio over Tailscale, or an HTTPS cloud endpoint. Switching is always manual so requests never silently jump to the cloud.")
+            Text("Apple's model works on this Mac with nothing to set up. You can also add a server on this Mac, one over Tailscale, or an HTTPS cloud endpoint. Switching is always manual so requests never silently jump to the cloud.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
             HStack(alignment: .top, spacing: 14) {
                 // Server list
                 VStack(alignment: .leading, spacing: 4) {
-                    if draft.servers.isEmpty {
-                        Text("No servers added yet.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .padding(10)
-                    } else {
-                        ForEach(draft.servers) { server in
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(server.id == draft.activeServerID ? Color.accentColor : Color.secondary.opacity(0.3))
-                                    .frame(width: 7, height: 7)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(server.name)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                    Text(server.isLinkedToInferenceServer ? "From Settings" : (server.isCloud ? "Cloud (HTTPS)" : "Local / Tailscale"))
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
+                    ForEach(draft.choices) { server in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(server.id == draft.activeServer?.id ? Color.accentColor : Color.secondary.opacity(0.3))
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(server.name)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text(server.isApple ? "Built in" : server.isLinkedToInferenceServer ? "From Settings" : (server.isCloud ? "Cloud (HTTPS)" : "Local / Tailscale"))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(selectedServerID == server.id ? Color.accentColor.opacity(0.14) : Color.clear)
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selectedServerID = server.id
-                                testStatus = ""
-                                loadKeyForSelected()
-                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(selectedServerID == server.id ? Color.accentColor.opacity(0.14) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            selectedServerID = server.id
+                            testStatus = ""
+                            loadKeyForSelected()
                         }
                     }
                 }
@@ -309,7 +302,9 @@ private struct AskSettingsView: View {
                 )
 
                 // Detail editor
-                if let idx = selectedIndex {
+                if selectedServerID == AskServerProfile.apple.id {
+                    appleDetail
+                } else if let idx = selectedIndex {
                     serverDetailEditor(index: idx)
                 } else {
                     Text("Click + Add Server to configure your first AI endpoint.")
@@ -319,6 +314,42 @@ private struct AskSettingsView: View {
                 }
             }
         }
+    }
+
+    private var appleDetail: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(AskServerProfile.apple.name).font(.system(size: 13, weight: .medium))
+                Spacer()
+                if draft.activeServer?.isApple == true {
+                    activeBadge
+                } else {
+                    Button("Set Active") {
+                        draft.activeServerID = AskServerProfile.apple.id
+                        draft.activeModel = ""
+                        commit()
+                    }
+                }
+            }
+            if let problem = controller.appleProblem {
+                Text(problem).foregroundStyle(.orange)
+            } else {
+                Text("Ready. Questions are answered on this Mac.").foregroundStyle(.green)
+            }
+            Text("Good for quick questions, rewriting and explaining. It can get facts wrong, and it can hold only a few pages at once. Tools you turn on, such as web search, still send what they look up to their own servers.")
+                .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11.5))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var activeBadge: some View {
+        Text("Active")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.accentColor))
     }
 
     private var selectedIndex: Int? {
@@ -336,19 +367,14 @@ private struct AskSettingsView: View {
                 ))
                 .textFieldStyle(.roundedBorder)
 
-                if draft.activeServerID != server.id {
+                if draft.activeServer?.id != server.id {
                     Button("Set Active") {
                         draft.activeServerID = server.id
                         draft.activeModel = server.defaultModel
                         commit()
                     }
                 } else {
-                    Text("Active")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.accentColor))
+                    activeBadge
                 }
 
                 if !server.isLinkedToInferenceServer {
@@ -732,9 +758,6 @@ private struct AskSettingsView: View {
     private func addServer() {
         let profile = AskServerProfile(name: "Server \(draft.servers.count + 1)", address: "http://127.0.0.1:8000/v1")
         draft.servers.append(profile)
-        if draft.activeServerID == nil {
-            draft.activeServerID = profile.id
-        }
         selectedServerID = profile.id
         keyInput = ""
         testStatus = ""
@@ -754,7 +777,7 @@ private struct AskSettingsView: View {
     }
 
     private func loadKeyForSelected() {
-        guard let id = selectedServerID else { keyInput = ""; return }
+        guard let id = selectedServerID, id != AskServerProfile.apple.id else { keyInput = ""; return }
         keyInput = controller.store.apiKey(for: id) ?? ""
     }
 
@@ -764,6 +787,7 @@ private struct AskSettingsView: View {
 
     private func commit() {
         controller.updateSettings(draft)
+        draft.activeServerID = controller.settings.activeServerID   // Apple is written down on first use
     }
 
     private func runTest(for server: AskServerProfile) {

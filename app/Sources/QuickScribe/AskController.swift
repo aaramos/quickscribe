@@ -14,6 +14,9 @@ final class AskController: ObservableObject {
     @Published private(set) var mcpStatusNote: String?
     @Published private(set) var copiedItemID: String?
     @Published private(set) var insertFeedback: String?
+    /// Why the last picture of the screen could not be added.
+    @Published private(set) var screenProblem: String?
+    @Published private(set) var isAddingScreen = false
 
     let store: AskSettingsStore
     let endpointStore: EndpointSettingsStore?
@@ -21,6 +24,11 @@ final class AskController: ObservableObject {
     private let mcpClient: MCPClient
     private let contextProvider: AskContextProviding
     private let appTracker: ActiveAppTracker
+    private let screenPicker: ScreenPicking
+    /// Changes when a chat ends, so a picture picked for it can't land in the next one.
+    private var chatNumber = 0
+    private var latestPick = 0
+    private var reading: [UUID: Task<String, Never>] = [:]
     private var activeTask: Task<Void, Never>?
     private var requestGeneration = 0
     private var copyResetTask: Task<Void, Never>?
@@ -32,6 +40,9 @@ final class AskController: ObservableObject {
     var onOpenSettings: (() -> Void)?
     var onSettingsChanged: (() -> Void)?
     var onStateChanged: ((AskWindowState) -> Void)?
+    /// Hides Ask's own windows while the picture is taken.
+    var onHideForPicture: ((Bool) -> Void)?
+    var onFocusRequested: (() -> Void)?
 
     /// Controlled by milestone scope; true because all 4 milestones are built.
     var useConfirmSheetOnPolishFailure = true
@@ -42,7 +53,8 @@ final class AskController: ObservableObject {
         client: AskLLMClient = AskLLMClient(),
         mcpClient: MCPClient = MCPClient(),
         contextProvider: AskContextProviding? = nil,
-        appTracker: ActiveAppTracker? = nil
+        appTracker: ActiveAppTracker? = nil,
+        screenPicker: ScreenPicking? = nil
     ) {
         self.store = store
         self.endpointStore = endpointStore
@@ -50,6 +62,7 @@ final class AskController: ObservableObject {
         self.mcpClient = mcpClient
         self.contextProvider = contextProvider ?? LiveAskContextProvider()
         self.appTracker = appTracker ?? ActiveAppTracker()
+        self.screenPicker = screenPicker ?? SystemScreenPicker()
         let loaded = store.load()
         self.settings = loaded
         self.model = AskConversationState(activeThinking: loaded.effectiveThinking)
@@ -99,6 +112,7 @@ final class AskController: ObservableObject {
     /// Resolves the API key for a profile. For the linked default server, lazily falls back
     /// to QuickScribe's main Inference server key without ever exposing it to added servers.
     func resolvedAPIKey(for profile: AskServerProfile) -> String? {
+        guard !profile.isApple else { return nil }
         if let profileKey = store.apiKey(for: profile.id) {
             return profileKey
         }
@@ -109,24 +123,42 @@ final class AskController: ObservableObject {
     /// Ensures the linked default server stays synced with QuickScribe's configured Inference server.
     func ensureDefaultServerSynced() {
         guard let endpointStore else { return }
-        let synced = store.syncWithConfiguredEndpoint(endpointStore.load())
+        var synced = store.syncWithConfiguredEndpoint(endpointStore.load())
+        keepAppleIfInUse(&synced)
         settings = synced
         if model.state == .hidden {
             model.activeThinking = synced.effectiveThinking
         }
     }
 
+    private func keepAppleIfInUse(_ settings: inout AskSettings) {
+        let before = settings
+        settings.keepAppleIfInUse()
+        if settings != before { store.save(settings) }
+    }
+
     var activeServer: AskServerProfile? { settings.activeServer }
+    /// Why Apple's model can't answer, or nil.
+    var appleProblem: String? { client.apple.problem() }
+    var usesApple: Bool { activeServer?.isApple == true }
+    /// Another place to send the question, for the error card.
+    var canSwitchServer: Bool { settings.choices.count > 1 }
+    /// Apple's model has thinking of neither kind, so there is nothing to set.
+    var offersThinking: Bool { !usesApple }
+    /// With no server there is one button fewer to wonder about.
+    var offersTools: Bool { !usesApple || hasEnabledMCPServer }
     var activeModelName: String { settings.effectiveModel }
 
     var activeServerDisplayName: String {
         guard let server = activeServer else { return "No Server" }
+        if server.isApple { return server.name }
         let modelName = activeModelName.isEmpty ? "No Model" : activeModelName
         return "\(server.name) · \(shortModelName(modelName))"
     }
 
     var isCurrentModelVisionCapable: Bool {
         guard let server = activeServer else { return false }
+        if server.isApple { return client.apple.seesImages }
         let id = activeModelName
         guard !id.isEmpty else { return false }
         let override = server.visionOverrides[id]
@@ -142,7 +174,21 @@ final class AskController: ObservableObject {
     }
 
     var imageBlockedByNonVisionModel: Bool {
-        hasPendingImageAttachment && !isCurrentModelVisionCapable
+        !isCurrentModelVisionCapable && currentAttachmentList().contains(where: \.needsVision)
+    }
+
+    /// Where a picture of the screen goes, said before it is sent.
+    var screenDestination: String {
+        guard let server = activeServer else { return "" }
+        let what = isCurrentModelVisionCapable ? "" : "Words only. "
+        return what + (server.isThisMac ? "Stays on this Mac" : "Will be sent to \(server.name)")
+    }
+
+    /// Follow-ups send earlier pictures again, perhaps to a server chosen since.
+    var earlierScreenNotice: String? {
+        guard let server = activeServer, !server.isThisMac,
+              model.turns.contains(where: { $0.attachments.contains { $0.screen != nil } }) else { return nil }
+        return "Follow-ups also send the screen picture above to \(server.name)."
     }
 
     var canSendCurrentComposer: Bool {
@@ -162,7 +208,9 @@ final class AskController: ObservableObject {
         onStateChanged?(model.state)
     }
 
-    func updateSettings(_ updated: AskSettings) {
+    func updateSettings(_ changed: AskSettings) {
+        var updated = changed
+        updated.keepAppleIfInUse()
         settings = updated
         store.save(updated)
         model.activeThinking = updated.effectiveThinking
@@ -193,7 +241,7 @@ final class AskController: ObservableObject {
                 rawTranscript: trimmed,
                 canRetry: false,
                 canSendAsIs: false,
-                canSwitchServer: settings.servers.count > 1,
+                canSwitchServer: canSwitchServer,
                 canStartNewChat: false,
                 pointsToAPIKey: false
             ))
@@ -232,7 +280,7 @@ final class AskController: ObservableObject {
                     rawTranscript: trimmed,
                     canRetry: false,
                     canSendAsIs: false,
-                    canSwitchServer: self.settings.servers.count > 1,
+                    canSwitchServer: self.canSwitchServer,
                     canStartNewChat: false,
                     pointsToAPIKey: false
                 ))
@@ -399,6 +447,7 @@ final class AskController: ObservableObject {
     // MARK: - Streaming & recovery
 
     private func startAnswerStream(gen: Int) {
+        screenProblem = nil
         guard let server = activeServer else {
             model.failStream(.noServer, savedPrompt: model.turns.last?.sentPrompt ?? "")
             notifyState()
@@ -415,7 +464,10 @@ final class AskController: ObservableObject {
         let enabledMCPServers = settings.mcpServers.filter { $0.enabled && $0.isConfigured && $0.addressProblem == nil }
         let baseSystemPrompt = settings.answerSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let conversationMessages = model.buildConversationMessages()
+        // A model without vision gets the words from a picture of the screen.
+        let hasScreen = model.turns.contains { $0.attachments.contains { $0.screen != nil } }
+        let sendsWords = hasScreen && !isCurrentModelVisionCapable
+        let sendsBoth = hasScreen && !sendsWords && (server.isApple || model.turns.contains { $0.attachments.contains { $0.screen?.more.isEmpty == false } })
 
         let turnStart = Date()
         activeTurnStart = turnStart
@@ -425,6 +477,17 @@ final class AskController: ObservableObject {
 
         activeTask = Task { [weak self] in
             guard let self else { return }
+            if sendsWords || sendsBoth {
+                for item in self.model.turns.flatMap(\.attachments) where item.screen != nil && item.screen?.text == nil {
+                    self.model.setWords(await self.reading[item.id]?.value ?? "", for: item.id)
+                }
+                guard self.requestGeneration == gen, !Task.isCancelled else { return }
+            }
+            let history = self.model.buildConversationMessages()
+            let conversationMessages = sendsWords ? AskScreen.wordsOnly(history)
+                : sendsBoth ? (server.isApple ? AskScreen.withWordsForApple(history) : AskScreen.withWordsForScrolled(history)) : history
+            let screenNote = sendsWords ? AskScreen.textOnlyNote
+                : server.isApple && self.model.turns.last?.attachments.contains(where: AskScreen.isCutForApple) == true ? AskScreen.appleCutNote : nil
             var roundTelemetries: [AskResponseTelemetry] = []
 
             let resolvedLocation: AskLocationInfo? = shareTimeAndLocation
@@ -484,7 +547,8 @@ final class AskController: ObservableObject {
             messages.append(contentsOf: conversationMessages)
 
             do {
-                let maxRounds = 7
+                // Each round's results have to share Apple's small limit.
+                let maxRounds = server.isApple ? 4 : 7
                 for round in 0..<maxRounds {
                     guard self.requestGeneration == gen, !Task.isCancelled else { return }
                     let isFinalRound = (round == maxRounds - 1)
@@ -585,7 +649,8 @@ final class AskController: ObservableObject {
                         self.activeTurnFirstSignal = nil
                         self.activeThinkingStart = nil
                         self.activeThinkingAccumulated = 0
-                        self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs)
+                        self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs,
+                                                note: [screenNote, result.note].compactMap { $0 }.joined(separator: " ").nilIfEmpty)
                         self.notifyState()
                         return
                     }
@@ -692,7 +757,7 @@ final class AskController: ObservableObject {
                 self.activeTurnFirstSignal = nil
                 self.activeThinkingStart = nil
                 self.activeThinkingAccumulated = 0
-                self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs)
+                self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs, note: screenNote)
                 self.notifyState()
             } catch {
                 guard self.requestGeneration == gen, !Task.isCancelled else { return }
@@ -860,10 +925,13 @@ final class AskController: ObservableObject {
     // MARK: - Inline controls
 
     func selectServer(_ id: UUID) {
-        guard let server = settings.servers.first(where: { $0.id == id }) else { return }
+        guard let server = settings.choices.first(where: { $0.id == id }) else { return }
+        let wasApple = usesApple
         settings.activeServerID = id
-        settings.activeModel = server.defaultModel
-        if let serverThinking = server.defaultThinking {
+        settings.activeModel = server.isApple ? "" : server.defaultModel
+        if server.isApple || wasApple {
+            model.activeThinking = settings.effectiveThinking
+        } else if let serverThinking = server.defaultThinking {
             model.activeThinking = serverThinking
         }
         store.save(settings)
@@ -873,6 +941,7 @@ final class AskController: ObservableObject {
     }
 
     func selectModel(_ modelID: String) {
+        guard !usesApple else { return }
         settings.activeModel = modelID
         if let idx = settings.servers.firstIndex(where: { $0.id == activeServer?.id }) {
             settings.servers[idx].defaultModel = modelID
@@ -936,7 +1005,52 @@ final class AskController: ObservableObject {
         appendAttachment(AskAttachment.fromImageData(png, filename: name, mimeType: "image/png", existingValidCount: validCount))
     }
 
+    /// Adds one picture of what the person picks. It is shown before anything is sent.
+    func addScreen(_ choice: ScreenChoice) {
+        // A second try replaces a picker that was left open.
+        latestPick += 1
+        let pick = latestPick
+        isAddingScreen = true
+        screenProblem = nil
+        // Whether the model sees pictures decides what is sent, so find out now.
+        if let server = activeServer, !server.isApple, cachedModels[server.id] == nil { refreshModels(for: server.id) }
+        let chat = chatNumber
+        Task { [weak self] in
+            guard let self else { return }
+            defer { if pick == self.latestPick { self.isAddingScreen = false } }
+            do {
+                guard let shot = try await self.screenPicker.pick(choice, aroundPicture: { [weak self] in self?.onHideForPicture?($0) }) else { return }
+                let count = self.currentAttachmentList().filter { !$0.isRejected }.count
+                let item = await AskScreen.attachment(shot.image, more: shot.more, name: shot.name, existingValidCount: count)
+                guard chat == self.chatNumber else { return }
+                self.model.openForAttachment()
+                self.appendAttachment(item)
+                self.screenProblem = shot.note
+                if !item.isRejected { self.readWords(shot, for: item.id) }
+            } catch {
+                guard chat == self.chatNumber else { return }
+                self.model.openForAttachment()
+                self.screenProblem = ((error as? ScreenPickError) ?? .failed).message
+            }
+            self.notifyState()
+            self.onFocusRequested?()
+        }
+    }
+
+    /// Reads the words in the background, so the picture shows at once.
+    private func readWords(_ shot: ScreenShot, for id: UUID) {
+        let task = Task.detached { await AskScreen.readText(shot.image, more: shot.more) }
+        reading[id] = task
+        Task { [weak self] in
+            let words = await task.value
+            guard let self, self.reading.removeValue(forKey: id) != nil else { return }
+            self.model.setWords(words, for: id)
+        }
+    }
+
     func removeAttachment(_ id: UUID) {
+        reading.removeValue(forKey: id)?.cancel()
+        screenProblem = nil
         if case .confirming(var draft) = model.state {
             draft.attachments.removeAll { $0.id == id }
             model.state = .confirming(draft)
@@ -1036,7 +1150,7 @@ final class AskController: ObservableObject {
             rawTranscript: savedPrompt,
             canRetry: false,
             canSendAsIs: false,
-            canSwitchServer: settings.servers.count > 1,
+            canSwitchServer: canSwitchServer,
             canStartNewChat: false,
             pointsToAPIKey: false
         ))
@@ -1054,6 +1168,12 @@ final class AskController: ObservableObject {
     }
 
     private func notifyState() {
+        if model.state == .hidden {
+            chatNumber += 1
+            reading.values.forEach { $0.cancel() }
+            reading = [:]
+            screenProblem = nil
+        }
         onStateChanged?(model.state)
         objectWillChange.send()
     }
@@ -1062,4 +1182,8 @@ final class AskController: ObservableObject {
         guard name.count > 22 else { return name }
         return String(name.prefix(20)) + "…"
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

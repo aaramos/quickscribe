@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 if [[ "${SKIP_BUILD:-0}" == 1 ]]; then
     echo "==> packing the app already in build/"
 else
-    ./build_app.sh
+    TEST_APP="${TEST_APP:-0}" ./build_app.sh   # an installer always carries the real app
 fi
 
 APP_NAME=$(sed -n 's/.*static let displayName = "\(.*\)"/\1/p' Sources/QuickScribe/AppInfo.swift)
@@ -50,14 +50,15 @@ What it needs, before you start:
 
 1. Drag ${APP_NAME} to Applications.
 ${FIRST_OPEN}
-3. Grant Microphone when asked. Then, in System Settings > Privacy & Security, turn on
-   ${APP_NAME} under System & App Protection Override (macOS 27.3 and later) or Device
-   Control and Data Access (27.0 to 27.2). Allow Input Monitoring too if asked. Then
-   quit and reopen the app. It does not need Full Disk Access.
+3. Follow the setup window. It asks for the microphone, then opens the right page in
+   System Settings > Privacy & Security. There, allow ${APP_NAME} under System & App
+   Protection Override (macOS 27.3 and later) or Device Control and Data Access (27.0 to
+   27.2). Allow Input Monitoring too if asked. It does not need Full Disk Access. Open
+   setup again any time with Check Setup in the menu.
     If the menu bar says hotkeys are off but ${APP_NAME} already looks switched on there,
     remove it with the minus button and add it again.
-4. Look for the icon in the menu bar. There is no window. Hold control-command to talk,
-   release to insert. The menu has Mode, Speech Model and Clean Up Model submenus, each
+4. Look for the icon in the menu bar. After setup there is no window. Hold
+   control-command to talk, release to insert. The menu has Mode, Speech Model and Clean Up Model submenus, each
    naming the choice in use.
 
 Updating:

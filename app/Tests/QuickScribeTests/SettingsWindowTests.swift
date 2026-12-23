@@ -155,6 +155,58 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertFalse(PromptLibrary(fileURL: url).entry("polish")?.custom ?? true)
     }
 
+    /// Ask is in view as soon as Settings opens, and stays there with the prompts open.
+    /// Set QS_SETTINGS_SHOTS to a folder to look at it.
+    func testAskIsInViewAndThePromptsOpenOnAClick() throws {
+        let suite = "qs-settings-ask-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("prompts.json")
+        let settings = SettingsWindow(library: PromptLibrary(fileURL: url),
+                                      endpointStore: EndpointSettingsStore(defaults: defaults, secrets: MemorySecrets.Store()),
+                                      askStore: AskSettingsStore(defaults: defaults, secrets: MemoryProfileSecrets()))
+        settings.show()
+        defer {
+            settings.window?.close()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let window = try XCTUnwrap(settings.window)
+        let root = try XCTUnwrap(window.contentView)
+        let ask = button("Enable Ask mode", root), prompts = button("Refine Prompts", root), save = button("Save", root)
+        func inView(_ view: NSView) -> Bool {
+            root.layoutSubtreeIfNeeded()
+            return !view.isHiddenOrHasHiddenAncestor && root.bounds.contains(view.convert(view.bounds, to: root))
+        }
+        func shoot(_ name: String) throws {
+            guard let folder = ProcessInfo.processInfo.environment["QS_SETTINGS_SHOTS"],
+                  let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
+            root.cacheDisplay(in: root.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+
+        XCTAssertTrue(inView(ask))
+        XCTAssertTrue(inView(prompts))
+        XCTAssertTrue(save.isHiddenOrHasHiddenAncestor)
+        let small = window.frame.height
+        XCTAssertLessThan(small, 420)
+        try shoot("closed")
+
+        prompts.performClick(nil)
+        XCTAssertFalse(save.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(inView(ask), "opening the prompts doesn't push Ask away")
+        XCTAssertGreaterThan(window.frame.height, small)
+        try shoot("open")
+
+        let editor = try XCTUnwrap(all(NSTextView.self, in: root).first { $0.string == FactoryPrompts.polish })
+        editor.string = "Mine."
+        editor.delegate?.textDidChange?(Notification(name: NSText.didChangeNotification, object: editor))
+        prompts.performClick(nil)
+        XCTAssertEqual(window.frame.height, small)
+        XCTAssertTrue(all(NSTextField.self, in: root).contains { $0.stringValue == "Unsaved changes" && !$0.isHiddenOrHasHiddenAncestor })
+        prompts.performClick(nil)
+        XCTAssertEqual(editor.string, "Mine.")
+    }
+
     /// The prompt test opens the Keychain only for the service route.
     func testPromptTestReadsTheKeyOnlyOnTheServiceRoute() async throws {
         final class CountingSecrets: SecretStoring, @unchecked Sendable {

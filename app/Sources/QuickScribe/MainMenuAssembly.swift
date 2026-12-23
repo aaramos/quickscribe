@@ -31,6 +31,8 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var updateInstallable = false
         /// An install is downloading or checking right now.
         var updateInstalling = false
+        /// The saved server key needs the person's OK in a macOS window.
+        var keyNeedsApproval = false
     }
 
     /// Callbacks into the app. Kept as closures so tests can watch what a click
@@ -50,10 +52,16 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         var menuDidClose: () -> Void
         var openAskSettings: (() -> Void)? = nil
         var selectAskServer: ((UUID) -> Void)? = nil
+        /// Pick something on screen, then ask about it.
+        var askAboutScreen: ((ScreenChoice) -> Void)? = nil
         /// Download, check and install the announced release, then relaunch.
         var installUpdate: () -> Void = {}
         /// The About panel: name, version, build.
         var showAbout: () -> Void = {}
+        /// The setup window, for permissions and a practice dictation.
+        var showSetup: () -> Void = {}
+        /// Reads the saved key, which lets macOS ask about it.
+        var allowSavedKey: () -> Void = {}
     }
 
     var actions: Actions?
@@ -74,6 +82,13 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             dead.target = self
             dead.isEnabled = fixable
             menu.addItem(dead)
+        }
+
+        if state.keyNeedsApproval {
+            let item = NSMenuItem(title: "⚠ Allow Use of Your Saved Server Key…", action: #selector(allowSavedKeyTapped), keyEquivalent: "")
+            item.target = self
+            item.toolTip = "macOS will ask for your password. Choose Always Allow so it doesn't ask again."
+            menu.addItem(item)
         }
 
         if let problem = state.cleanupProblem {
@@ -108,21 +123,25 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                                      action: nil, keyEquivalent: "")
             askHint.isEnabled = false
             menu.addItem(askHint)
-            let serverTitle = state.askServerName.map { "Ask Server: \(MainMenuBuilder.shortened($0))" } ?? "Ask Server: None"
+            let screenItem = NSMenuItem(title: "Ask About Screen", action: nil, keyEquivalent: "")
+            let screenMenu = NSMenu(title: "Ask About Screen")
+            for (title, action) in [("Entire Screen…", #selector(askEntireScreenTapped)), ("Pick a Window…", #selector(askWindowTapped)),
+                                    ("Whole Window (Scrolls)…", #selector(askWholeWindowTapped))] {
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = self
+                screenMenu.addItem(item)
+            }
+            screenItem.submenu = screenMenu
+            menu.addItem(screenItem)
+            let serverTitle = "Ask Model: \(MainMenuBuilder.shortened(state.askServerName ?? AskServerProfile.apple.name))"
             let askItem = NSMenuItem(title: serverTitle, action: nil, keyEquivalent: "")
-            let sub = NSMenu(title: "Ask Server")
-            if state.askServers.isEmpty {
-                let empty = NSMenuItem(title: "No servers added yet", action: nil, keyEquivalent: "")
-                empty.isEnabled = false
-                sub.addItem(empty)
-            } else {
-                for server in state.askServers {
-                    let sItem = NSMenuItem(title: server.name, action: #selector(askServerTapped(_:)), keyEquivalent: "")
-                    sItem.target = self
-                    sItem.representedObject = server.id.uuidString
-                    sItem.state = state.askActiveServerID == server.id ? .on : .off
-                    sub.addItem(sItem)
-                }
+            let sub = NSMenu(title: "Ask Model")
+            for server in state.askServers {
+                let sItem = NSMenuItem(title: server.name, action: #selector(askServerTapped(_:)), keyEquivalent: "")
+                sItem.target = self
+                sItem.representedObject = server.id.uuidString
+                sItem.state = state.askActiveServerID == server.id ? .on : .off
+                sub.addItem(sItem)
             }
             askItem.submenu = sub
             menu.addItem(askItem)
@@ -141,6 +160,9 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
         let about = NSMenuItem(title: "About \(AppInfo.displayName)", action: #selector(aboutTapped), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
+        let setup = NSMenuItem(title: "Check Setup…", action: #selector(setupTapped), keyEquivalent: "")
+        setup.target = self
+        menu.addItem(setup)
         let settings = NSMenuItem(title: "Settings…", action: #selector(settingsTapped), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -215,6 +237,10 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             let note = NSMenuItem(title: MainMenuBuilder.checkingNote, action: nil, keyEquivalent: "")
             note.isEnabled = false
             menu.addItem(note)
+        } else if route.keyWaiting {
+            let note = NSMenuItem(title: "Your saved key needs your OK first", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(note)
         } else if route.keyRefused {
             let note = NSMenuItem(title: MainMenuBuilder.keyRefusedNote, action: nil, keyEquivalent: "")
             note.isEnabled = false
@@ -240,7 +266,7 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
             menu.addItem(item)
             if !missing { offered += 1 }
         }
-        if offered == 0, !route.unreachable, !route.checking, !route.keyRefused {
+        if offered == 0, !route.unreachable, !route.checking, !route.keyRefused, !route.keyWaiting {
             let text = label == MainMenuBuilder.speechLabel
                 ? MainMenuBuilder.noSpeechModelsNote : MainMenuBuilder.noCleanupModelsNote
             let note = NSMenuItem(title: text, action: nil, keyEquivalent: "")
@@ -348,8 +374,13 @@ final class MainMenuAssembly: NSObject, NSMenuDelegate {
                        action: #selector(releasePageTapped), keyEquivalent: "")
         ]
     }
+    @objc private func allowSavedKeyTapped() { actions?.allowSavedKey() }
+    @objc private func setupTapped() { actions?.showSetup() }
     @objc private func settingsTapped() { actions?.showSettings() }
     @objc private func askSettingsTapped() { actions?.openAskSettings?() }
+    @objc private func askEntireScreenTapped() { actions?.askAboutScreen?(.entireScreen) }
+    @objc private func askWholeWindowTapped() { actions?.askAboutScreen?(.wholeWindow) }
+    @objc private func askWindowTapped() { actions?.askAboutScreen?(.window) }
     @objc private func askServerTapped(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
         actions?.selectAskServer?(id)

@@ -243,8 +243,8 @@ final class SessionController {
     // MARK: - Session lifecycle
 
     private func start(rewrite: Bool, owner: CaptureOwner = .dictate) {
-        guard NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.originalBundleID).isEmpty else {
-            pill(.error("Quit the original QuickScribe first, or both would paste."), autoHideAfter: 3.0)
+        guard AppInfo.rivals.allSatisfy({ NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }) else {
+            pill(.error("Quit the \(AppInfo.isTestBuild ? "other" : "original") QuickScribe first, or both would paste."), autoHideAfter: 3.0)
             return
         }
         // Fresh generation invalidates any stragglers from a prior session.

@@ -15,7 +15,8 @@ route can point at your own OpenAI-compatible service instead (see below).
   is **System & App Protection Override** on macOS 27.3 and later, and **Device Control and
   Data Access** on 27.0 to 27.2. It is what older versions of macOS called Accessibility.
   The page called Accessibility on 27.3 is for assistive apps, not QuickScribe.
-- Input Monitoring, if macOS asks for it, so the hotkey works anywhere.
+- Input Monitoring, only if the setup window asks for it.
+- Screen & System Audio Recording, only if you add a screen picture to a question in Ask.
 - Not Full Disk Access. QuickScribe never needs it.
 
 ## Install
@@ -26,13 +27,13 @@ route can point at your own OpenAI-compatible service instead (see below).
    Developer ID and notarised by Apple, so there is no Open Anyway step. (Version 2.1.1
    and earlier were not: macOS blocks those the first time, and **Open Anyway** in System
    Settings lets them through.)
-3. Grant the permissions above when asked, then quit and reopen the app. If the
+3. The setup window walks you through the permissions above, then lets you try a
+   dictation. Open it again any time with **Check Setup…** in the menu. If the
    menu bar says hotkeys are off but QuickScribe already looks switched on in System
    Settings, remove it with the minus button and add it again. A switch can look on
-   while it does not apply, usually after an older copy of the app. If it says to allow
-   Input Monitoring, turn QuickScribe on there too: macOS keeps the hotkeys off while that
-   is refused, even with the other permission on.
-4. Look for the icon in the menu bar. There's no window.
+   while it does not apply, usually after an older copy of the app. If a permission is
+   lost later, the setup window comes back and shows only what is missing.
+4. Look for the icon in the menu bar. After setup there's no window.
 
 To build the installer yourself, run `app/make_installer.sh`.
 
@@ -46,23 +47,26 @@ To build the installer yourself, run `app/make_installer.sh`.
   a clear, complete prompt in place of your words. It never answers the request itself.
   It writes more than a cleanup does, so it may take a few seconds longer.
 - Hold **⌃⌘⇧** to Rewrite one dictation.
-- Edit each mode's instructions (including **Rewrite**) in **Settings…**, and try them on sample text there.
+- Edit each mode's instructions (including **Rewrite**) under **Refine Prompts** in **Settings…**, and try them on sample text there.
 
 ## Ask Mode (optional)
 
-QuickScribe 2.3 adds an opt-in **Ask Mode** (off by default) for talking directly to your own local, Tailscale, or HTTPS cloud OpenAI-compatible AI server—with answers streamed into a movable, resizable floating macOS widget window.
+**Ask Mode** is off until you turn it on. Hold a key, ask out loud, and the answer appears in a small floating window. Apple's model on this Mac answers with nothing to set up, or you can use your own local, Tailscale, or HTTPS cloud OpenAI-compatible AI server.
 
 - **Quick Ask:** Hold **Control + Option (⌃⌥)**, speak, and release to polish your request and stream the answer right away.
 - **Review Ask:** Hold **Control + Option + Shift (⌃⌥⇧)**, speak, and release to review, edit, or add attachments before sending.
+- **Apple's model:** Runs on this Mac and is the starting choice if you have no server. It suits quick questions, rewriting and explaining. It can get facts wrong, can't look things up unless you add a web tool, and holds only a few pages at once, so long search results are shortened and the window says so. Your existing server stays selected.
 - **Multi-turn conversations:** Follow-up questions (typed or spoken) stay right inside the open window with full session context until you close it.
 - **Adaptive Light & Dark Mode:** Follows your Mac's current appearance live.
 - **Minimalist Thinking trace:** Shows a quiet live preview while the model reasons, then folds cleanly into a single expandable summary row once the answer begins.
 - **Multiple AI servers & Tailscale:** Switch manually between named servers (this Mac, Tailscale `100.64.x.x` / `*.ts.net`, or HTTPS cloud endpoints) without ever silently falling back to the cloud. All API keys stay in macOS Keychain.
 - **MCP tools & Time/Location:** Connect Streamable HTTP MCP tool servers (such as Web Search or Weather) and optionally share current time and city for local questions. Both are off until you turn them on.
 - **Response telemetry:** Shows a compact speed, token, and timing summary beneath each completed answer (with hover breakdown).
+- **Ask about your screen:** Click **Add screen** in the Ask window, or **Ask About Screen** in the menu bar, then pick the entire screen or one window in macOS's own picker. QuickScribe takes one picture, shows it to you with where it will go, and sends it only with your question. It is never saved to disk and is gone when you close the chat. Models that can't see pictures get the words on screen, read on this Mac. Follow-ups send the picture again so the model can still see it.
+- **Whole windows:** **Whole Window (Scrolls)…** scrolls the window you pick from top to bottom, up to 20 screens, then puts it back where it was. Press Esc to stop early. It uses the permission QuickScribe already has for typing into apps. Models get all the words, and ones that can see get pictures of the first 8 screens. Apple's model can't hold a long page, so it gets the parts that best match your question.
 - **Files & vision:** Attach or drag in images and text files; vision-capable models are detected automatically.
 
-Turn Ask Mode on under **Ask Settings…** in the menu bar.
+Turn Ask Mode on at the end of setup, or under **Settings…** in the menu bar.
 
 ## Updating
 
@@ -118,8 +122,12 @@ the app name and version. No words, no audio. Like any web request, it lets GitH
 your network address. When you choose Install, the app also downloads that release's
 `QuickScribe.zip` from GitHub, with the same name-and-version header.
 
+In Ask Mode, questions to Apple's model stay on this Mac. Questions to a server go to that
+server, with any files and screen pictures you add. Tools you turn on, such as web search, get what the model looks up, whichever
+model you use.
+
 If you turn on Ask Mode and **Share current time and location**, your local time and city
-(never coordinates) go to the active AI server with each question. Unless you type a
+(never coordinates) go to the active AI model or server with each question. Unless you type a
 location or allow Mac Location, the app asks `ipwho.is` for the city, at launch and as
 needed while you use Ask, and that service sees your network address.
 

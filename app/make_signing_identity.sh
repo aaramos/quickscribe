@@ -93,4 +93,4 @@ fi
 
 echo "==> \"$NAME\" is in $KEYCHAIN, valid to $(/usr/bin/openssl x509 -in "$WORK/cert.pem" -noout -enddate | cut -d= -f2)"
 echo "    build releases with:  CODESIGN_IDENTITY=\"$NAME\" ./make_release.sh"
-echo "    (an ordinary ./build_app.sh stays ad-hoc, for anyone building from source)"
+echo "    (an ordinary ./build_app.sh makes an ad-hoc QuickScribe Test, for anyone building from source)"
