@@ -57,6 +57,8 @@ fi
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RES"
 cp "$BIN" "$MACOS/$APP_NAME"
+# The linker records where each object file was built, home folder included. Drop those.
+strip -S "$MACOS/$APP_NAME" 2>/dev/null
 chmod +x "$MACOS/$APP_NAME"
 
 # The app icon: Resources/QuickScribe.iconset (the ten PNG sizes macOS wants) becomes
