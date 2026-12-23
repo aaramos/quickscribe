@@ -438,6 +438,7 @@ struct AskConversationPaneView: View {
     @State private var composerText = ""
     @State private var isDropTargeted = false
     @State private var userScrolledUp = false
+    @State private var scrollContentWidth: CGFloat = 0
 
     private var isStreaming: Bool { controller.model.state == .streaming }
 
@@ -467,64 +468,123 @@ struct AskConversationPaneView: View {
             Divider().opacity(0.45)
 
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(Array(controller.model.turns.enumerated()), id: \.element.id) { idx, turn in
-                            TurnView(
-                                controller: controller,
-                                turn: turn,
-                                isLast: idx == controller.model.turns.count - 1
-                            )
-                        }
-                        if controller.model.isPolishingInPane {
-                            HStack(spacing: 7) {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                Text("Polishing follow-up…")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(.secondary)
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 20) {
+                            ForEach(Array(controller.model.turns.enumerated()), id: \.element.id) { idx, turn in
+                                let turnSuffix = turn.id.uuidString
+                                let scopedCopiedID: String? = {
+                                    guard let id = controller.copiedItemID, id.hasPrefix("prompt-\(turnSuffix)")
+                                            || id.hasPrefix("resp-\(turnSuffix)")
+                                            || id.hasPrefix("think-\(turnSuffix)")
+                                            || id.hasPrefix("code-\(turnSuffix)-")
+                                            || id.hasPrefix("table-\(turnSuffix)-") else { return nil }
+                                    return id
+                                }()
+                                let isLast = idx == controller.model.turns.count - 1
+                                TurnView(
+                                    turn: turn,
+                                    isLast: isLast,
+                                    copiedItemID: scopedCopiedID,
+                                    insertFeedback: isLast ? controller.insertFeedback : nil,
+                                    showsAppleDisclaimer: isLast && turn.serverName == AskServerProfile.apple.name,
+                                    hasEnabledMCPServer: controller.hasEnabledMCPServer,
+                                    availableWidth: scrollContentWidth > 1 ? max(240, scrollContentWidth - 36) : 544,
+                                    onCopy: { text, itemID in controller.copyText(text, itemID: itemID) },
+                                    onInsert: { controller.insertLastResponse() },
+                                    onRetry: { controller.retryLast() },
+                                    onOpenSettings: { controller.openSettings() }
+                                )
                             }
-                            .padding(.top, 2)
+                            if controller.model.isPolishingInPane {
+                                HStack(spacing: 7) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                    Text("Polishing follow-up…")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.top, 2)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("bottom-anchor")
                         }
-                        Color.clear
-                            .frame(height: 1)
-                            .id("bottom-anchor")
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
                     }
-                    .padding(18)
-                }
-                .onChange(of: controller.model.turns.count) { _, _ in
-                    userScrolledUp = false
-                    withAnimation(.easeOut(duration: 0.14)) {
+                    .onGeometryChange(for: CGFloat.self) { geo in
+                        geo.size.width
+                    } action: { newWidth in
+                        if abs(newWidth - scrollContentWidth) > 1 {
+                            scrollContentWidth = newWidth
+                        }
+                    }
+                    .onScrollGeometryChange(for: Bool.self) { geo in
+                        let distanceFromBottom = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
+                        return distanceFromBottom <= 48
+                    } action: { _, nearBottom in
+                        if nearBottom {
+                            userScrolledUp = false
+                        } else if isStreaming {
+                            userScrolledUp = true
+                        }
+                    }
+                    .onChange(of: controller.model.turns.count) { _, _ in
+                        userScrolledUp = false
                         proxy.scrollTo("bottom-anchor", anchor: .bottom)
                     }
-                }
-                .onChange(of: controller.model.turns.last?.toolActivities.count) { _, _ in
-                    if !userScrolledUp {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                    .onChange(of: controller.model.turns.last?.toolActivities.count) { _, _ in
+                        if !userScrolledUp {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
                         }
                     }
-                }
-                .onChange(of: controller.model.isPolishingInPane) { _, polishing in
-                    if polishing {
-                        userScrolledUp = false
-                        withAnimation(.easeOut(duration: 0.14)) {
+                    .onChange(of: controller.model.isPolishingInPane) { _, polishing in
+                        if polishing {
+                            userScrolledUp = false
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
                         }
                     }
-                }
-                .onChange(of: controller.model.turns.last?.thinkingText.count) { _, _ in
-                    if !userScrolledUp {
-                        withAnimation(.easeOut(duration: 0.12)) {
+                    .onChange(of: controller.model.turns.last?.thinkingText.count) { _, _ in
+                        if !userScrolledUp {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
                         }
                     }
-                }
-                .onChange(of: controller.model.turns.last?.response) { _, _ in
-                    if !userScrolledUp {
-                        withAnimation(.easeOut(duration: 0.12)) {
+                    .onChange(of: controller.model.turns.last?.response) { _, _ in
+                        if !userScrolledUp {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
                         }
+                    }
+
+                    if isStreaming && userScrolledUp {
+                        Button {
+                            userScrolledUp = false
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("Latest")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(Color(nsColor: .windowBackgroundColor))
+                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 6, y: 2)
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(AskStyle.subtleBorder(for: colorScheme), lineWidth: 0.75)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 12)
                     }
                 }
             }
@@ -674,9 +734,17 @@ struct AskConversationPaneView: View {
 
 private struct TurnView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var controller: AskController
     let turn: AskTurn
     let isLast: Bool
+    let copiedItemID: String?
+    let insertFeedback: String?
+    let showsAppleDisclaimer: Bool
+    let hasEnabledMCPServer: Bool
+    let availableWidth: CGFloat
+    let onCopy: (String, String) -> Void
+    let onInsert: () -> Void
+    let onRetry: () -> Void
+    let onOpenSettings: () -> Void
 
     private func caption(_ text: String) -> some View {
         Text(text)
@@ -688,100 +756,119 @@ private struct TurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Prompt card
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(turn.wasEnhanced ? "PROMPT · POLISHED" : "PROMPT")
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    CopyIconButton(
-                        copied: controller.copiedItemID == "prompt-\(turn.id)",
-                        action: { controller.copyText(turn.sentPrompt, itemID: "prompt-\(turn.id)") }
-                    )
-                }
+            if !turn.sentPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(turn.wasEnhanced ? "PROMPT · POLISHED" : "PROMPT")
+                            .font(.system(size: 10, weight: .semibold))
+                            .tracking(0.6)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        CopyIconButton(
+                            copied: copiedItemID == "prompt-\(turn.id)",
+                            action: { onCopy(turn.sentPrompt, "prompt-\(turn.id)") }
+                        )
+                    }
 
-                Text(turn.sentPrompt)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: AskStyle.innerCorner)
-                            .fill(AskStyle.cardFill(for: colorScheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: AskStyle.innerCorner)
-                                    .strokeBorder(AskStyle.subtleBorder(for: colorScheme), lineWidth: 0.75)
-                            )
-                    )
+                    Text(turn.sentPrompt)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: AskStyle.innerCorner)
+                                .fill(AskStyle.cardFill(for: colorScheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: AskStyle.innerCorner)
+                                        .strokeBorder(AskStyle.subtleBorder(for: colorScheme), lineWidth: 0.75)
+                                )
+                        )
 
-                if !turn.attachments.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(turn.attachments) { item in
-                            Label(item.filename, systemImage: item.screen != nil ? "macwindow" : item.isImage ? "photo" : "doc.text")
-                                .lineLimit(1)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.primary.opacity(0.05)))
+                    if !turn.attachments.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(turn.attachments) { item in
+                                Label(item.filename, systemImage: item.screen != nil ? "macwindow" : item.isImage ? "photo" : "doc.text")
+                                    .lineLimit(1)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.primary.opacity(0.05)))
+                            }
                         }
                     }
                 }
             }
 
             // Response section
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 let trimmedAnswer = turn.response.trimmingCharacters(in: .whitespacesAndNewlines)
                 let trimmedThinking = turn.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let isCurrentlyThinking = turn.isStreaming && turn.isThinking && trimmedAnswer.isEmpty
 
-                HStack {
-                    Text(isCurrentlyThinking ? "THINKING" : "ANSWER")
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(.secondary)
-                    if turn.isIncomplete {
+                if !turn.toolActivities.isEmpty || !trimmedThinking.isEmpty || isCurrentlyThinking {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !turn.toolActivities.isEmpty {
+                            ToolActivitySection(
+                                activities: turn.toolActivities,
+                                isAnswerStarted: !trimmedAnswer.isEmpty
+                            )
+                        }
+                        if !trimmedThinking.isEmpty || isCurrentlyThinking {
+                            ThinkingTraceSection(
+                                turn: turn,
+                                copiedThinking: copiedItemID == "think-\(turn.id)",
+                                onCopyThinking: { onCopy(trimmedThinking, "think-\(turn.id)") }
+                            )
+                        }
+                    }
+                }
+
+                if turn.isIncomplete {
+                    HStack(spacing: 6) {
                         Text("Incomplete")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.orange)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.orange.opacity(0.14)))
                     }
-                    Spacer()
-                    if !turn.isStreaming && !turn.response.isEmpty {
-                        CopyIconButton(
-                            copied: controller.copiedItemID == "resp-\(turn.id)",
-                            action: { controller.copyText(turn.response, itemID: "resp-\(turn.id)") }
-                        )
-                    }
-                }
-
-                if !turn.toolActivities.isEmpty {
-                    ToolActivityChipsView(activities: turn.toolActivities)
-                }
-
-                if !trimmedThinking.isEmpty || isCurrentlyThinking {
-                    ThinkingTraceSection(controller: controller, turn: turn)
                 }
 
                 let blocks = MarkdownBlockParser.parse(turn.response)
-                ForEach(Array(blocks.enumerated()), id: \.offset) { blockIdx, block in
-                    switch block {
-                    case .prose(let text):
-                        ProseBlockView(markdown: text)
-                    case .codeBlock(let language, let code, _):
-                        CodeBlockView(
-                            language: language,
-                            code: code,
-                            showCursor: turn.isStreaming && blockIdx == blocks.count - 1,
-                            copied: controller.copiedItemID == "code-\(turn.id)-\(blockIdx)",
-                            onCopy: { controller.copyText(code, itemID: "code-\(turn.id)-\(blockIdx)") }
-                        )
-                    case .table(let headers, let rows):
-                        TableBlockView(headers: headers, rows: rows)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { blockIdx, block in
+                        let isTrailingBlock = turn.isStreaming && blockIdx == blocks.count - 1
+                        switch block {
+                        case .prose(let text):
+                            ProseBlockView(markdown: text, isStreamingTail: isTrailingBlock)
+                        case .codeBlock(let language, let code, _):
+                            CodeBlockView(
+                                language: language,
+                                code: code,
+                                showCursor: isTrailingBlock,
+                                copied: copiedItemID == "code-\(turn.id)-\(blockIdx)",
+                                onCopy: { onCopy(code, "code-\(turn.id)-\(blockIdx)") }
+                            )
+                        case .table(let headers, let alignments, let rows):
+                            TableBlockView(
+                                headers: headers,
+                                alignments: alignments,
+                                rows: rows,
+                                availableWidth: availableWidth,
+                                isStreamingTail: isTrailingBlock,
+                                copied: copiedItemID == "table-\(turn.id)-\(blockIdx)",
+                                onCopyTable: {
+                                    onCopy(MarkdownBlockParser.tableTSV(headers: headers, rows: rows), "table-\(turn.id)-\(blockIdx)")
+                                }
+                            )
+                        case .blockquote(let text):
+                            BlockquoteView(markdown: text, isStreamingTail: isTrailingBlock)
+                        case .thematicBreak:
+                            ThematicBreakView()
+                        }
                     }
                 }
 
@@ -805,37 +892,50 @@ private struct TurnView: View {
                     caption(note)
                 }
 
-                if isLast, !turn.isStreaming, !turn.response.isEmpty, turn.serverName == AskServerProfile.apple.name {
+                if showsAppleDisclaimer, !turn.isStreaming, !turn.response.isEmpty {
                     caption("Answered on this Mac. Apple's model can get facts wrong.")
-                    if !controller.hasEnabledMCPServer {
+                    if !hasEnabledMCPServer {
                         HStack(spacing: 4) {
                             caption("It can't look things up.")
-                            Button("Add a web tool…") { controller.openSettings() }
+                            Button("Add a web tool…") { onOpenSettings() }
                                 .buttonStyle(.link)
                                 .font(.system(size: 11.5))
                         }
                     }
                 }
 
-                if isLast && !turn.isStreaming && !turn.response.isEmpty {
+                if !turn.isStreaming && !turn.response.isEmpty {
                     HStack(spacing: 8) {
-                        Button(action: { controller.insertLastResponse() }) {
-                            Text(controller.insertFeedback ?? "Insert at cursor")
+                        if isLast {
+                            Button(action: onInsert) {
+                                Text(insertFeedback ?? "Insert at cursor")
+                            }
+                            .buttonStyle(AskSecondaryPillButtonStyle())
+                        }
+
+                        Button {
+                            onCopy(turn.response, "resp-\(turn.id)")
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: copiedItemID == "resp-\(turn.id)" ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(copiedItemID == "resp-\(turn.id)" ? AskStyle.visionGreen : .secondary)
+                                Text(copiedItemID == "resp-\(turn.id)" ? "Copied" : "Copy")
+                            }
                         }
                         .buttonStyle(AskSecondaryPillButtonStyle())
 
-                        if turn.isIncomplete {
-                            Button("Retry") {
-                                controller.retryLast()
-                            }
-                            .buttonStyle(AskPrimaryPillButtonStyle())
+                        if isLast && turn.isIncomplete {
+                            Button("Retry", action: onRetry)
+                                .buttonStyle(AskPrimaryPillButtonStyle())
                         }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                 }
             }
         }
     }
+
     private var waitingStatusText: String {
         if turn.toolActivities.contains(where: { $0.isRunning }) {
             return "Gathering web results…"
@@ -852,8 +952,9 @@ private struct TurnView: View {
 private struct ThinkingTraceSection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var controller: AskController
     let turn: AskTurn
+    let copiedThinking: Bool
+    let onCopyThinking: () -> Void
 
     @State private var isExpanded = false
     @State private var isHoveringToggle = false
@@ -903,7 +1004,6 @@ private struct ThinkingTraceSection: View {
                 }
             }
         }
-        .padding(.bottom, hasAnswerStarted ? 2 : 0)
     }
 
     private var liveHeader: some View {
@@ -934,9 +1034,9 @@ private struct ThinkingTraceSection: View {
                         .foregroundStyle(.secondary.opacity(0.7))
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .padding(.leading, -6)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .padding(.leading, -7)
             .background(
                 RoundedRectangle(cornerRadius: 7)
                     .fill(isHoveringToggle ? AskStyle.cardFill(for: colorScheme) : Color.clear)
@@ -961,7 +1061,7 @@ private struct ThinkingTraceSection: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.74))
                     if let r = turn.telemetry?.reasoningTokens, r > 0 {
-                        Text("· \(r) thinking \(r == 1 ? "token" : "tokens")")
+                        Text("· \(r.formatted(.number)) thinking \(r == 1 ? "token" : "tokens")")
                             .font(.system(size: 11.5))
                             .monospacedDigit()
                             .foregroundStyle(.secondary.opacity(0.8))
@@ -985,10 +1085,8 @@ private struct ThinkingTraceSection: View {
             Spacer()
 
             if isExpanded && !trimmedThinking.isEmpty {
-                Button {
-                    controller.copyText(trimmedThinking, itemID: "think-\(turn.id)")
-                } label: {
-                    Text(controller.copiedItemID == "think-\(turn.id)" ? "Copied ✓" : "Copy trace")
+                Button(action: onCopyThinking) {
+                    Text(copiedThinking ? "Copied ✓" : "Copy trace")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -1068,99 +1166,328 @@ private struct ResponseTelemetryView: View {
     }
 }
 
+// MARK: - Cached Inline Markdown Renderer
+
+@MainActor
+private final class InlineMarkdownCache {
+    static let shared = InlineMarkdownCache()
+
+    private struct CacheKey: Hashable {
+        let text: String
+        let size: CGFloat
+        let weight: Font.Weight
+        let isDark: Bool
+    }
+
+    private var entries: [CacheKey: AttributedString] = [:]
+    private let maxEntries = 512
+
+    func attributedString(
+        for text: String,
+        size: CGFloat,
+        weight: Font.Weight,
+        isDark: Bool
+    ) -> AttributedString {
+        let key = CacheKey(text: text, size: size, weight: weight, isDark: isDark)
+        if let cached = entries[key] {
+            return cached
+        }
+        if entries.count >= maxEntries {
+            entries.removeAll(keepingCapacity: true)
+        }
+        let parsed = Self.buildAttributedString(
+            text: text,
+            size: size,
+            weight: weight,
+            isDark: isDark
+        )
+        entries[key] = parsed
+        return parsed
+    }
+
+    private static func buildAttributedString(
+        text: String,
+        size: CGFloat,
+        weight: Font.Weight,
+        isDark: Bool
+    ) -> AttributedString {
+        guard var attributed = try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) else {
+            return AttributedString(text)
+        }
+
+        let codeBackground = Color.primary.opacity(isDark ? 0.14 : 0.065)
+        let accentColor = AskStyle.accent(for: isDark ? .dark : .light)
+        let codeFontSize = max(10, size - 1)
+
+        for run in attributed.runs {
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                attributed[run.range].font = .system(size: codeFontSize, weight: .regular, design: .monospaced)
+                attributed[run.range].backgroundColor = codeBackground
+            }
+            if run.link != nil {
+                attributed[run.range].foregroundColor = accentColor
+            }
+        }
+        return attributed
+    }
+}
+
+private struct InlineMarkdownText: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let text: String
+    var size: CGFloat = 13.5
+    var weight: Font.Weight = .regular
+    var lineSpacing: CGFloat = 3
+    var foreground: Color = .primary
+    var isStreamingTail: Bool = false
+
+    var body: some View {
+        let prepared = isStreamingTail ? MarkdownBlockParser.sanitizeStreamingInline(text) : text
+        let attributed = InlineMarkdownCache.shared.attributedString(
+            for: prepared,
+            size: size,
+            weight: weight,
+            isDark: colorScheme == .dark
+        )
+        Text(attributed)
+            .font(.system(size: size, weight: weight))
+            .lineSpacing(lineSpacing)
+            .foregroundStyle(foreground)
+            .textSelection(.enabled)
+    }
+}
+
 private struct ProseBlockView: View {
     let markdown: String
+    var isStreamingTail: Bool = false
 
-    private enum LineKind {
-        case blank
+    private enum ProseElement {
         case heading(level: Int, text: String)
-        case bullet(text: String)
-        case numbered(prefix: String, text: String)
+        case bullet(level: Int, text: String)
+        case numbered(level: Int, prefix: String, text: String)
+        case task(level: Int, checked: Bool, text: String)
         case paragraph(text: String)
     }
 
-    private var parsedLines: [LineKind] {
-        markdown.components(separatedBy: "\n").map { rawLine in
+    private var elements: [ProseElement] {
+        let lines = markdown.components(separatedBy: "\n")
+        var result: [ProseElement] = []
+        var paragraphBuffer: [String] = []
+
+        func flushParagraph() {
+            let joined = paragraphBuffer
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            if !joined.isEmpty {
+                result.append(.paragraph(text: joined))
+            }
+            paragraphBuffer.removeAll(keepingCapacity: true)
+        }
+
+        for rawLine in lines {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty {
-                return .blank
+                flushParagraph()
+                continue
             }
-            if trimmed.hasPrefix("### ") {
-                return .heading(level: 3, text: String(trimmed.dropFirst(4)))
+
+            // Headings (# through ######)
+            if let heading = parseHeading(trimmed) {
+                flushParagraph()
+                result.append(.heading(level: heading.level, text: heading.text))
+                continue
             }
-            if trimmed.hasPrefix("## ") {
-                return .heading(level: 2, text: String(trimmed.dropFirst(3)))
+
+            let leadingSpaces = rawLine.prefix(while: { $0 == " " }).count
+                + rawLine.prefix(while: { $0 == "\t" }).count * 2
+            let indentLevel = min(4, leadingSpaces / 2)
+
+            // Task list item (`- [ ] `, `- [x] `, `* [ ] `, `* [x] `)
+            if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") {
+                flushParagraph()
+                result.append(.task(level: indentLevel, checked: false, text: String(trimmed.dropFirst(6))))
+                continue
             }
-            if trimmed.hasPrefix("# ") {
-                return .heading(level: 1, text: String(trimmed.dropFirst(2)))
+            if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ")
+                || trimmed.hasPrefix("* [x] ") || trimmed.hasPrefix("* [X] ") {
+                flushParagraph()
+                result.append(.task(level: indentLevel, checked: true, text: String(trimmed.dropFirst(6))))
+                continue
             }
+
+            // Bullet list item (`- ` or `* `)
             if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                return .bullet(text: String(trimmed.dropFirst(2)))
+                flushParagraph()
+                result.append(.bullet(level: indentLevel, text: String(trimmed.dropFirst(2))))
+                continue
             }
+
+            // Numbered list item (`1. `)
             if let dotRange = trimmed.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
+                flushParagraph()
                 let prefix = String(trimmed[..<dotRange.upperBound]).trimmingCharacters(in: .whitespaces)
                 let body = String(trimmed[dotRange.upperBound...])
-                return .numbered(prefix: prefix, text: body)
+                result.append(.numbered(level: indentLevel, prefix: prefix, text: body))
+                continue
             }
-            return .paragraph(text: rawLine)
+
+            paragraphBuffer.append(rawLine)
         }
+
+        flushParagraph()
+        return result
     }
 
-    @ViewBuilder
-    private func inlineText(_ value: String, size: CGFloat = 13.5, weight: Font.Weight = .regular) -> some View {
-        if let attributed = try? AttributedString(
-            markdown: value,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            Text(attributed)
-                .font(.system(size: size, weight: weight))
-                .lineSpacing(3)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-        } else {
-            Text(value)
-                .font(.system(size: size, weight: weight))
-                .lineSpacing(3)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
+    private func parseHeading(_ trimmed: String) -> (level: Int, text: String)? {
+        let hashes = trimmed.prefix(while: { $0 == "#" }).count
+        guard hashes >= 1 && hashes <= 6 else { return nil }
+        let afterHashes = trimmed.dropFirst(hashes)
+        guard afterHashes.hasPrefix(" ") else { return nil }
+        let text = afterHashes.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        return (hashes, text)
+    }
+
+    private func bulletSymbol(for level: Int) -> String {
+        switch level % 3 {
+        case 0: return "•"
+        case 1: return "◦"
+        default: return "▪"
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(Array(parsedLines.enumerated()), id: \.offset) { idx, line in
-                switch line {
-                case .blank:
-                    Spacer().frame(height: 3)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(elements.enumerated()), id: \.offset) { idx, element in
+                let isLastElement = isStreamingTail && idx == elements.count - 1
+                switch element {
                 case .heading(let level, let text):
-                    let size: CGFloat = level == 1 ? 16 : (level == 2 ? 14.5 : 13.5)
-                    inlineText(text, size: size, weight: .semibold)
-                        .padding(.top, idx == 0 ? 0 : 6)
-                        .padding(.bottom, 1)
-                case .bullet(let text):
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text("•")
-                            .font(.system(size: 13.5, weight: .semibold))
+                    let fontSize: CGFloat = {
+                        switch level {
+                        case 1: return 17
+                        case 2: return 15
+                        case 3: return 13.5
+                        case 4: return 13
+                        default: return 12.5
+                        }
+                    }()
+                    let weight: Font.Weight = level == 1 ? .bold : .semibold
+                    let topPadding: CGFloat = {
+                        guard idx > 0 else { return 0 }
+                        switch level {
+                        case 1: return 12
+                        case 2: return 10
+                        case 3: return 8
+                        default: return 6
+                        }
+                    }()
+                    InlineMarkdownText(
+                        text: text,
+                        size: fontSize,
+                        weight: weight,
+                        lineSpacing: 2,
+                        foreground: level >= 5 ? .secondary : .primary,
+                        isStreamingTail: isLastElement
+                    )
+                    .padding(.top, topPadding)
+                    .padding(.bottom, 1)
+
+                case .bullet(let level, let text):
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(bulletSymbol(for: level))
+                            .font(.system(size: level == 0 ? 13 : 12, weight: .semibold))
                             .foregroundStyle(.secondary)
-                        inlineText(text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(width: 10, alignment: .center)
+                        InlineMarkdownText(
+                            text: text,
+                            size: 13.5,
+                            lineSpacing: 3.5,
+                            isStreamingTail: isLastElement
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.leading, 4)
-                case .numbered(let prefix, let text):
+                    .padding(.leading, CGFloat(level) * 16 + 2)
+
+                case .numbered(let level, let prefix, let text):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(prefix)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
-                        inlineText(text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        InlineMarkdownText(
+                            text: text,
+                            size: 13.5,
+                            lineSpacing: 3.5,
+                            isStreamingTail: isLastElement
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.leading, 4)
+                    .padding(.leading, CGFloat(level) * 16 + 2)
+
+                case .task(let level, let checked, let text):
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Image(systemName: checked ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(checked ? AskStyle.accent : .secondary)
+                        InlineMarkdownText(
+                            text: text,
+                            size: 13.5,
+                            lineSpacing: 3.5,
+                            foreground: checked ? .secondary : .primary,
+                            isStreamingTail: isLastElement
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.leading, CGFloat(level) * 16 + 2)
+
                 case .paragraph(let text):
-                    inlineText(text)
+                    InlineMarkdownText(
+                        text: text,
+                        size: 13.5,
+                        lineSpacing: 3.5,
+                        isStreamingTail: isLastElement
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, idx > 0 ? 2 : 0)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct BlockquoteView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let markdown: String
+    var isStreamingTail: Bool = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(AskStyle.accent(for: colorScheme).opacity(0.55))
+                .frame(width: 2.5)
+            ProseBlockView(markdown: markdown, isStreamingTail: isStreamingTail)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(AskStyle.cardFill(for: colorScheme).opacity(0.85))
+        )
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct ThematicBreakView: View {
+    var body: some View {
+        Divider()
+            .opacity(0.55)
+            .padding(.vertical, 6)
     }
 }
 
@@ -1185,7 +1512,7 @@ private struct CodeBlockView: View {
             .padding(.top, 8)
             .padding(.bottom, 4)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal, showsIndicators: true) {
                 HStack(alignment: .bottom, spacing: 0) {
                     Text(code)
                         .font(.system(size: 12.5, design: .monospaced))
@@ -1213,46 +1540,276 @@ private struct CodeBlockView: View {
     }
 }
 
+// MARK: - Responsive GFM Table with Shared Column Tracks & Inline Markdown
+
+enum TableColumnLayout {
+    struct Result: Equatable {
+        let widths: [CGFloat]
+        let needsHorizontalScroll: Bool
+    }
+
+    static func computeWidths(
+        headers: [String],
+        rows: [[String]],
+        availableWidth: CGFloat
+    ) -> Result {
+        guard !headers.isEmpty else {
+            return Result(widths: [], needsHorizontalScroll: false)
+        }
+        let colCount = headers.count
+        var minWidths: [CGFloat] = []
+        var idealWidths: [CGFloat] = []
+        var capWidths: [CGFloat] = []
+        var weights: [CGFloat] = []
+
+        for col in 0..<colCount {
+            let headerLen = MarkdownBlockParser.visibleText(headers[col]).count
+            let cellLens = rows.map { row in
+                col < row.count ? MarkdownBlockParser.visibleText(row[col]).count : 0
+            }.sorted()
+            let maxBodyLen = cellLens.last ?? 0
+            let p85Len: Int = {
+                guard !cellLens.isEmpty else { return 0 }
+                let idx = min(cellLens.count - 1, Int((Double(cellLens.count - 1) * 0.85).rounded()))
+                return cellLens[idx]
+            }()
+            let maxLen = max(headerLen, maxBodyLen)
+            let repLen = max(headerLen, p85Len)
+
+            if maxLen <= 4 {
+                minWidths.append(36)
+                idealWidths.append(42)
+                capWidths.append(46)
+                weights.append(0.0)
+            } else if maxLen <= 16 {
+                let ideal = max(92, min(124, CGFloat(maxLen) * 7.2 + 26))
+                minWidths.append(88)
+                idealWidths.append(ideal)
+                capWidths.append(140)
+                weights.append(0.55)
+            } else if maxLen <= 40 {
+                minWidths.append(148)
+                idealWidths.append(195)
+                capWidths.append(255)
+                weights.append(1.0)
+            } else {
+                minWidths.append(175)
+                idealWidths.append(260)
+                capWidths.append(430)
+                let w = max(1.0, CGFloat(sqrt(Double(max(36, repLen))) / 6.0))
+                weights.append(w)
+            }
+        }
+
+        let totalMin = minWidths.reduce(0, +)
+        let targetWidth = max(240, availableWidth)
+
+        if totalMin > targetWidth {
+            // Narrow pane: give prose/medium columns comfortable scrolling width rather than crushing words.
+            let scrollWidths: [CGFloat] = (0..<colCount).map { col in
+                if weights[col] >= 1.2 {
+                    return max(minWidths[col], 215)
+                } else if weights[col] >= 0.9 {
+                    return max(minWidths[col], 172)
+                }
+                return minWidths[col]
+            }
+            return Result(widths: scrollWidths, needsHorizontalScroll: true)
+        }
+
+        // Fits pane width: distribute remaining space proportionally to flexible columns (respecting caps).
+        var widths = minWidths
+        var remaining = targetWidth - totalMin
+        var activeIndices = (0..<colCount).filter { weights[$0] > 0 && widths[$0] < capWidths[$0] }
+
+        while remaining > 0.5 && !activeIndices.isEmpty {
+            let weightSum = activeIndices.reduce(CGFloat(0)) { $0 + weights[$1] }
+            guard weightSum > 0 else { break }
+            var distributed: CGFloat = 0
+            var nextActive: [Int] = []
+
+            for idx in activeIndices {
+                let share = remaining * (weights[idx] / weightSum)
+                let headroom = capWidths[idx] - widths[idx]
+                let applied = min(share, headroom)
+                widths[idx] += applied
+                distributed += applied
+                if widths[idx] + 0.5 < capWidths[idx] {
+                    nextActive.append(idx)
+                }
+            }
+
+            if distributed < 0.25 { break }
+            remaining -= distributed
+            activeIndices = nextActive
+        }
+
+        // If every column hit its cap and a little width remains, leave it neatly on the widest prose column.
+        if remaining > 0.5, let widest = (0..<colCount).max(by: { weights[$0] < weights[$1] }) {
+            widths[widest] += remaining
+        }
+
+        return Result(widths: widths, needsHorizontalScroll: false)
+    }
+}
+
 private struct TableBlockView: View {
     @Environment(\.colorScheme) private var colorScheme
     let headers: [String]
+    let alignments: [MarkdownTableAlignment]
     let rows: [[String]]
+    let availableWidth: CGFloat
+    var isStreamingTail: Bool = false
+    var copied: Bool = false
+    var onCopyTable: () -> Void = {}
+
+    private var effectiveWidth: CGFloat {
+        max(240, availableWidth)
+    }
+
+    private func cellAlignment(for col: Int) -> Alignment {
+        guard col < alignments.count else { return .topLeading }
+        switch alignments[col] {
+        case .leading: return .topLeading
+        case .center: return .top
+        case .trailing: return .topTrailing
+        }
+    }
+
+    private func textAlignment(for col: Int) -> TextAlignment {
+        guard col < alignments.count else { return .leading }
+        switch alignments[col] {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                        Text(header)
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .frame(minWidth: 90, alignment: .leading)
+        let layout = TableColumnLayout.computeWidths(
+            headers: headers,
+            rows: rows,
+            availableWidth: effectiveWidth
+        )
+        let bgSurface = colorScheme == .dark ? Color.white.opacity(0.03) : Color(nsColor: .textBackgroundColor).opacity(0.65)
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Subtle utility bar keeps Copy Table out of header cell text.
+            HStack(spacing: 8) {
+                Text("\(rows.count) \(rows.count == 1 ? "row" : "rows")")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary.opacity(0.85))
+                Spacer()
+                Button(action: onCopyTable) {
+                    HStack(spacing: 4) {
+                        Image(systemName: copied ? "checkmark" : "tablecells")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(copied ? AskStyle.visionGreen : .secondary)
+                        Text(copied ? "Copied TSV" : "Copy table")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(copied ? AskStyle.visionGreen : .secondary)
                     }
                 }
-                .background(AskStyle.pillFill(for: colorScheme))
+                .buttonStyle(.plain)
+                .help("Copy table as tab-separated values")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .background(AskStyle.titleBarFill(for: colorScheme))
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
-                    Divider().opacity(0.4)
-                    HStack(spacing: 0) {
-                        ForEach(0..<headers.count, id: \.self) { colIdx in
-                            Text(colIdx < row.count ? row[colIdx] : "")
-                                .font(.system(size: 12))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .frame(minWidth: 90, alignment: .leading)
-                                .textSelection(.enabled)
-                        }
+            Divider().opacity(0.4)
+
+            if layout.needsHorizontalScroll {
+                ZStack(alignment: .trailing) {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        tableGrid(colWidths: layout.widths)
                     }
-                    .background(rowIdx % 2 == 1 ? AskStyle.cardFill(for: colorScheme) : Color.clear)
+                    .frame(maxWidth: .infinity)
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.9), location: 1),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 28)
+                    .allowsHitTesting(false)
+                }
+                .frame(maxWidth: .infinity)
+                .clipped()
+            } else {
+                tableGrid(colWidths: layout.widths)
+            }
+        }
+        .frame(width: effectiveWidth, alignment: .leading)
+        .background(bgSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .strokeBorder(AskStyle.subtleBorder(for: colorScheme), lineWidth: 0.75)
+        )
+    }
+
+    private func tableGrid(colWidths: [CGFloat]) -> some View {
+        let headerBg = AskStyle.pillFill(for: colorScheme)
+        let stripeBg = AskStyle.cardFill(for: colorScheme).opacity(0.55)
+
+        return Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(0..<headers.count, id: \.self) { colIdx in
+                    let width = colIdx < colWidths.count ? colWidths[colIdx] : 120
+                    InlineMarkdownText(
+                        text: headers[colIdx],
+                        size: 11.5,
+                        weight: .semibold,
+                        lineSpacing: 2,
+                        foreground: .primary.opacity(0.88),
+                        isStreamingTail: false
+                    )
+                    .multilineTextAlignment(textAlignment(for: colIdx))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(width: width, alignment: cellAlignment(for: colIdx))
+                    .frame(maxHeight: .infinity, alignment: cellAlignment(for: colIdx))
+                    .background(headerBg)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(AskStyle.subtleBorder(for: colorScheme), lineWidth: 0.75)
-            )
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                let rowBg = rowIdx % 2 == 1 ? stripeBg : Color.clear
+                GridRow {
+                    ForEach(0..<headers.count, id: \.self) { colIdx in
+                        let width = colIdx < colWidths.count ? colWidths[colIdx] : 120
+                        let cellText = colIdx < row.count ? row[colIdx] : ""
+                        let isTrailingCell = isStreamingTail
+                            && rowIdx == rows.count - 1
+                            && colIdx == headers.count - 1
+                        InlineMarkdownText(
+                            text: cellText,
+                            size: 12.2,
+                            weight: .regular,
+                            lineSpacing: 2.5,
+                            foreground: .primary.opacity(0.92),
+                            isStreamingTail: isTrailingCell
+                        )
+                        .multilineTextAlignment(textAlignment(for: colIdx))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(width: width, alignment: cellAlignment(for: colIdx))
+                        .frame(maxHeight: .infinity, alignment: cellAlignment(for: colIdx))
+                        .background(rowBg)
+                        .overlay(alignment: .top) {
+                            Divider().opacity(0.32)
+                        }
+                    }
+                }
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -1379,88 +1936,134 @@ private struct WebToolsTogglePill: View {
     }
 }
 
-private struct WrappingChipLayout: Layout {
-    var horizontalSpacing: CGFloat = 6
-    var verticalSpacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var usedWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
-            if x > 0 && x + size.width > maxWidth {
-                x = 0
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            usedWidth = max(usedWidth, x + size.width)
-            rowHeight = max(rowHeight, size.height)
-            x += size.width + horizontalSpacing
-        }
-        return CGSize(width: maxWidth.isFinite ? maxWidth : usedWidth, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let maxWidth = bounds.width
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-            if x > bounds.minX && (x - bounds.minX) + size.width > maxWidth {
-                x = bounds.minX
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: x, y: y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: min(size.width, maxWidth), height: size.height)
-            )
-            rowHeight = max(rowHeight, size.height)
-            x += size.width + horizontalSpacing
-        }
-    }
-}
-
-private struct ToolActivityChipsView: View {
+/// Collapsible tool activity disclosure matching `ThinkingTraceSection`.
+/// Keeps the viewport calm with a single summary row instead of 3+ rows of pills.
+private struct ToolActivitySection: View {
     @Environment(\.colorScheme) private var colorScheme
     let activities: [AskToolActivity]
+    let isAnswerStarted: Bool
+    @State private var isExpanded: Bool
+    @State private var isHoveringToggle = false
+
+    init(activities: [AskToolActivity], isAnswerStarted: Bool = true, initiallyExpanded: Bool = false) {
+        self.activities = activities
+        self.isAnswerStarted = isAnswerStarted
+        self._isExpanded = State(initialValue: initiallyExpanded)
+    }
+
+    private var summary: AskToolActivitySummary {
+        AskToolActivitySummary(activities: activities)
+    }
 
     var body: some View {
-        WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(activities) { act in
-                HStack(spacing: 5) {
-                    if act.isRunning {
+        let info = summary
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if info.runningCount > 0 {
                         ProgressView()
                             .controlSize(.mini)
                             .scaleEffect(0.75)
-                    } else if act.isError {
+                    } else if info.succeededCount == 0 && info.failedCount > 0 {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
+                            .font(.system(size: 10.5))
                             .foregroundStyle(.orange)
                     } else {
-                        Image(systemName: iconName(for: act.toolName))
-                            .font(.system(size: 10))
-                            .foregroundStyle(AskStyle.accent(for: colorScheme))
+                        Image(systemName: "globe")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(AskStyle.accent(for: colorScheme).opacity(0.85))
                     }
-                    Text(act.displayLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+
+                    Text(info.collapsedHeadline)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.74))
                         .lineLimit(1)
                         .truncationMode(.tail)
+
+                    if info.runningCount == 0 && info.succeededCount > 0 && info.failedCount > 0 {
+                        Text("\(info.failedCount) failed")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.orange.opacity(0.14)))
+                    }
+
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(0.75))
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .padding(.leading, -7)
                 .background(
-                    Capsule()
-                        .fill(AskStyle.cardFill(for: colorScheme))
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(isHoveringToggle ? AskStyle.cardFill(for: colorScheme) : Color.clear)
                 )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHoveringToggle = $0 }
+
+            if isExpanded {
+                HStack(alignment: .top, spacing: 11) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(AskStyle.subtleBorder(for: colorScheme).opacity(1.35))
+                        .frame(width: 2)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(info.groups) { group in
+                            HStack(spacing: 6) {
+                                if group.isRunning {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .scaleEffect(0.68)
+                                        .frame(width: 12, height: 12)
+                                } else if group.isError {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.orange)
+                                        .frame(width: 12)
+                                } else {
+                                    Image(systemName: iconName(for: group.toolName))
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 12)
+                                }
+
+                                Text(group.displayLabel)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(group.isError ? Color.primary.opacity(0.75) : Color.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+
+                                Spacer(minLength: 6)
+
+                                if group.isError {
+                                    Text("failed")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(.orange.opacity(0.9))
+                                }
+
+                                if group.count > 1 {
+                                    Text("×\(group.count)")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary.opacity(0.8))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(AskStyle.cardFill(for: colorScheme)))
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 2)
+                .padding(.bottom, 2)
             }
         }
     }
@@ -1469,6 +2072,7 @@ private struct ToolActivityChipsView: View {
         if toolName.hasPrefix("weather_") { return "cloud.sun.fill" }
         if toolName == AskLocalContextFormatter.timeToolName { return "clock" }
         if toolName == AskLocalContextFormatter.locationToolName { return "location.fill" }
+        if toolName == "web_search" { return "magnifyingglass" }
         return "globe"
     }
 }

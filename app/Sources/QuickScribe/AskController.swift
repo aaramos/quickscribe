@@ -36,6 +36,10 @@ final class AskController: ObservableObject {
     private var activeTurnFirstSignal: Date?
     private var activeThinkingStart: Date?
     private var activeThinkingAccumulated: TimeInterval = 0
+    private var pendingThinkingDelta = ""
+    private var pendingAnswerDelta = ""
+    private var streamFlushTask: Task<Void, Never>?
+    private var lastNotifiedWindowState: AskWindowState?
 
     var onOpenSettings: (() -> Void)?
     var onSettingsChanged: (() -> Void)?
@@ -575,30 +579,33 @@ final class AskController: ObservableObject {
                                 case .thinkingDelta(let chunk):
                                     if self.activeTurnFirstSignal == nil { self.activeTurnFirstSignal = Date() }
                                     if self.activeThinkingStart == nil { self.activeThinkingStart = Date() }
+                                    let needsImmediate = self.model.state == .pill(.polishing)
+                                        || self.model.turns.last?.thinkingText.isEmpty == true
+                                        || self.model.turns.last?.isThinking == false
                                     if !chunk.isEmpty {
-                                        if let last = self.model.turns.last,
-                                           !last.isThinking,
-                                           !last.thinkingText.isEmpty,
-                                           !last.thinkingText.hasSuffix("\n") {
-                                            self.model.appendThinkingDelta("\n\n")
+                                        self.pendingThinkingDelta += chunk
+                                        if needsImmediate {
+                                            self.flushPendingStreamDeltas()
+                                        } else {
+                                            self.scheduleStreamFlush()
                                         }
-                                        self.model.appendThinkingDelta(chunk)
                                     } else {
                                         self.model.receiveThinkingDelta()
+                                        self.notifyState()
                                     }
-                                    self.notifyState()
                                 case .contentDelta(let chunk):
                                     if self.activeTurnFirstSignal == nil { self.activeTurnFirstSignal = Date() }
-                                    let thinkSecs = self.pauseThinkingTimer()
+                                    self.pendingAnswerDelta += chunk
                                     let needsTransition = (self.model.state != .streaming && self.model.state != .pill(.streamingMinimized))
                                         || (self.model.turns.last?.isThinking == true)
+                                        || (self.model.turns.last?.response.isEmpty == true)
                                     if needsTransition {
-                                        self.model.receiveFirstAnswerToken(thinkingDuration: thinkSecs)
+                                        self.flushPendingStreamDeltas()
+                                    } else {
+                                        self.scheduleStreamFlush()
                                     }
-                                    self.model.appendAnswerDelta(chunk)
-                                    self.notifyState()
                                 case .finished:
-                                    break
+                                    self.flushPendingStreamDeltas()
                                 }
                             }
                         }
@@ -630,9 +637,15 @@ final class AskController: ObservableObject {
                                     Task { @MainActor in
                                         guard let self, self.requestGeneration == gen else { return }
                                         if case .contentDelta(let chunk) = event {
-                                            self.model.receiveFirstAnswerToken(thinkingDuration: self.pauseThinkingTimer())
-                                            self.model.appendAnswerDelta(chunk)
-                                            self.notifyState()
+                                            self.pendingAnswerDelta += chunk
+                                            let needsImmediate = (self.model.state != .streaming && self.model.state != .pill(.streamingMinimized))
+                                                || (self.model.turns.last?.isThinking == true)
+                                                || (self.model.turns.last?.response.isEmpty == true)
+                                            if needsImmediate {
+                                                self.flushPendingStreamDeltas()
+                                            } else {
+                                                self.scheduleStreamFlush()
+                                            }
                                         }
                                     }
                                 }
@@ -640,6 +653,7 @@ final class AskController: ObservableObject {
                                 if let rt = synth.telemetry { roundTelemetries.append(rt) }
                             }
                         }
+                        self.flushPendingStreamDeltas()
                         let thinkSecs = self.pauseThinkingTimer()
                         let merged = AskResponseTelemetry.merged(
                             rounds: roundTelemetries,
@@ -655,6 +669,7 @@ final class AskController: ObservableObject {
                         return
                     }
 
+                    self.flushPendingStreamDeltas()
                     _ = self.pauseThinkingTimer()
                     self.model.clearIntermediateResponseForToolRound()
                     self.notifyState()
@@ -748,6 +763,7 @@ final class AskController: ObservableObject {
                         }
                     }
                 }
+                self.flushPendingStreamDeltas()
                 let thinkSecs = self.pauseThinkingTimer()
                 let merged = AskResponseTelemetry.merged(
                     rounds: roundTelemetries,
@@ -761,6 +777,7 @@ final class AskController: ObservableObject {
                 self.notifyState()
             } catch {
                 guard self.requestGeneration == gen, !Task.isCancelled else { return }
+                self.flushPendingStreamDeltas()
                 self.activeTurnStart = nil
                 self.activeTurnFirstSignal = nil
                 self.activeThinkingStart = nil
@@ -853,6 +870,7 @@ final class AskController: ObservableObject {
     }
 
     func stopStreaming() {
+        flushPendingStreamDeltas()
         let partialTelemetry = buildPartialTelemetry()
         let thinkSecs = pauseThinkingTimer()
         cancelActiveTask()
@@ -1157,8 +1175,57 @@ final class AskController: ObservableObject {
         notifyState()
     }
 
+    private func scheduleStreamFlush() {
+        guard streamFlushTask == nil else { return }
+        streamFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 33_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.streamFlushTask = nil
+            self.flushPendingStreamDeltas()
+        }
+    }
+
+    private func flushPendingStreamDeltas() {
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+
+        let thinkChunk = pendingThinkingDelta
+        let answerChunk = pendingAnswerDelta
+        pendingThinkingDelta = ""
+        pendingAnswerDelta = ""
+
+        var changed = false
+        if !thinkChunk.isEmpty {
+            if let last = model.turns.last,
+               !last.isThinking,
+               !last.thinkingText.isEmpty,
+               !last.thinkingText.hasSuffix("\n") {
+                model.appendThinkingDelta("\n\n")
+            }
+            model.appendThinkingDelta(thinkChunk)
+            changed = true
+        }
+        if !answerChunk.isEmpty {
+            let thinkSecs = pauseThinkingTimer()
+            let needsTransition = (model.state != .streaming && model.state != .pill(.streamingMinimized))
+                || (model.turns.last?.isThinking == true)
+            if needsTransition {
+                model.receiveFirstAnswerToken(thinkingDuration: thinkSecs)
+            }
+            model.appendAnswerDelta(answerChunk)
+            changed = true
+        }
+        if changed {
+            notifyState()
+        }
+    }
+
     private func cancelActiveTask() {
         requestGeneration += 1
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        pendingThinkingDelta = ""
+        pendingAnswerDelta = ""
         activeTask?.cancel()
         activeTask = nil
         activeTurnStart = nil
@@ -1168,14 +1235,31 @@ final class AskController: ObservableObject {
     }
 
     private func notifyState() {
-        if model.state == .hidden {
+        let current = model.state
+        if current == .hidden {
             chatNumber += 1
             reading.values.forEach { $0.cancel() }
             reading = [:]
             screenProblem = nil
         }
-        onStateChanged?(model.state)
-        objectWillChange.send()
+        if current != lastNotifiedWindowState {
+            lastNotifiedWindowState = current
+            onStateChanged?(current)
+        }
+    }
+
+    /// Populates conversation state in-memory for layout and snapshot tests without network calls.
+    func loadStateForTesting(_ newState: AskConversationState, serverName: String? = nil, modelName: String? = nil) {
+        if let serverName {
+            let profile = AskServerProfile(name: serverName, address: "http://127.0.0.1:8000", defaultModel: modelName ?? "")
+            settings.servers = [profile]
+            settings.activeServerID = profile.id
+            if let modelName {
+                settings.activeModel = modelName
+            }
+        }
+        model = newState
+        lastNotifiedWindowState = newState.state
     }
 
     private func shortModelName(_ name: String) -> String {
