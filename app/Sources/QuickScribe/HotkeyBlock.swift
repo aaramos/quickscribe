@@ -16,16 +16,23 @@ enum HotkeyBlock: Equatable {
     /// The permission in the way, or nil. Never shows a prompt.
     static func missingPermission() -> HotkeyBlock? { AXIsProcessTrusted() ? nil : .accessibility }
 
-    /// What to say once the listener has been tried and did not start. Input Monitoring
-    /// that was never asked for counts as missing here, not as a reason to relaunch.
-    static func afterFailedStart(accessibilityGranted: Bool, inputMonitoringGranted: Bool) -> HotkeyBlock {
+    /// A new permission can take macOS a moment to apply, so the listener gets this many
+    /// tries, 2 seconds apart, before anything more is asked of the person.
+    static let startTries = 5
+
+    /// What to say once the listener was tried and did not start, or nil to try again.
+    /// Reopening costs a click, Input Monitoring a trip to Settings, so that comes last.
+    static func afterFailedStart(accessibilityGranted: Bool, inputMonitoringGranted: Bool,
+                                 tries: Int, reopened: Bool) -> HotkeyBlock? {
         if !accessibilityGranted { return .accessibility }
-        return inputMonitoringGranted ? .needsRelaunch : .inputMonitoring
+        if tries < startTries { return nil }
+        return inputMonitoringGranted || !reopened ? .needsRelaunch : .inputMonitoring
     }
 
-    static func afterFailedStart() -> HotkeyBlock {
+    static func afterFailedStart(tries: Int, reopened: Bool) -> HotkeyBlock? {
         afterFailedStart(accessibilityGranted: AXIsProcessTrusted(),
-                         inputMonitoringGranted: inputMonitoringAccess == kIOHIDAccessTypeGranted)
+                         inputMonitoringGranted: inputMonitoringAccess == kIOHIDAccessTypeGranted,
+                         tries: tries, reopened: reopened)
     }
 
     /// Granted, denied, or unknown when macOS has never been asked.

@@ -2,6 +2,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 import IOKit.hid
+import os
 import QuickScribeCore
 
 /// Global hotkey listener (CGEvent tap — works while other apps are focused;
@@ -245,7 +246,7 @@ final class HotkeyManager {
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                            options: options, eventsOfInterest: mask,
                                            callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            NSLog("QuickScribe: could not create event tap (blocked by \(Self.blockForLog))")
+            Self.log.notice("tap not created: \(Self.facts(options), privacy: .public)")
             tapLive = false
             return false
         }
@@ -258,9 +259,9 @@ final class HotkeyManager {
         CGEvent.tapEnable(tap: tap, enable: true)
         tapLive = HotkeyBlock.missingPermission() == nil && CGEvent.tapIsEnabled(tap: tap)
         if tapLive {
-            NSLog("QuickScribe: event tap live (hold \(AppInfo.holdLabel) armed)")
+            Self.log.notice("tap live: \(Self.facts(options), privacy: .public)")
         } else {
-            NSLog("QuickScribe: event tap created but ENABLE FAILED — hotkeys dead (blocked by \(Self.blockForLog))")
+            Self.log.notice("tap created but off: \(Self.facts(options), privacy: .public)")
         }
         return tapLive
     }
@@ -286,8 +287,12 @@ final class HotkeyManager {
         return box.loop!
     }()
 
-    private static var blockForLog: String {
-        HotkeyBlock.missingPermission().map { "\($0)" } ?? "no missing permission"
+    /// NSLog's text is hidden in the system log, so this says it in the open: which kind
+    /// of tap, and what macOS allowed. Nothing personal.
+    private static let log = Logger(subsystem: AppInfo.bundleID, category: "hotkeys")
+    private static func facts(_ options: CGEventTapOptions) -> String {
+        "\(options == .listenOnly ? "listen-only" : "active"), accessibility \(AXIsProcessTrusted()), "
+            + "post \(CGPreflightPostEventAccess()), input monitoring \(HotkeyBlock.inputMonitoringAccess.rawValue)"
     }
 
     private func discardTap() {

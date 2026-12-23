@@ -7,10 +7,17 @@ final class HotkeyBlockTests: XCTestCase {
         XCTAssertEqual(HotkeyManager.tapOptions(inputMonitoringGranted: true), .listenOnly, "a Mac that works stays as it is")
     }
 
-    func testAFailedStartAsksForInputMonitoringBeforeARelaunch() {
-        XCTAssertEqual(HotkeyBlock.afterFailedStart(accessibilityGranted: false, inputMonitoringGranted: false), .accessibility)
-        XCTAssertEqual(HotkeyBlock.afterFailedStart(accessibilityGranted: true, inputMonitoringGranted: false), .inputMonitoring)
-        XCTAssertEqual(HotkeyBlock.afterFailedStart(accessibilityGranted: true, inputMonitoringGranted: true), .needsRelaunch)
+    func testAFailedStartRetriesThenReopensAndAsksForInputMonitoringLast() {
+        func next(_ accessibility: Bool = true, monitoring: Bool = false, tries: Int, reopened: Bool = false) -> HotkeyBlock? {
+            HotkeyBlock.afterFailedStart(accessibilityGranted: accessibility, inputMonitoringGranted: monitoring,
+                                         tries: tries, reopened: reopened)
+        }
+        XCTAssertEqual(next(false, tries: 1), .accessibility)
+        XCTAssertNil(next(tries: 1), "macOS may still be catching up")
+        XCTAssertNil(next(tries: HotkeyBlock.startTries - 1, reopened: true))
+        XCTAssertEqual(next(tries: HotkeyBlock.startTries), .needsRelaunch)
+        XCTAssertEqual(next(tries: HotkeyBlock.startTries, reopened: true), .inputMonitoring)
+        XCTAssertEqual(next(monitoring: true, tries: HotkeyBlock.startTries, reopened: true), .needsRelaunch)
     }
 
     func testUsesTheNameThisMacOSShows() {

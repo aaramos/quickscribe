@@ -15,7 +15,7 @@ route can point at your own OpenAI-compatible service instead (see below).
   is **System & App Protection Override** on macOS 27.3 and later, and **Device Control and
   Data Access** on 27.0 to 27.2. It is what older versions of macOS called Accessibility.
   The page called Accessibility on 27.3 is for assistive apps, not QuickScribe.
-- Input Monitoring only if the setup window asks for it. Most Macs should not need it.
+- Input Monitoring, only if the setup window asks for it.
 - Screen & System Audio Recording, only if you add a screen picture to a question in Ask.
 - Not Full Disk Access. QuickScribe never needs it.
 

@@ -92,6 +92,13 @@ struct SetupMemory {
         nonmutating set { defaults.set(newValue?.rawValue, forKey: Self.key) }
     }
 
+    /// The person was asked to reopen because the hotkeys would not start. If they still
+    /// don't after that, it is something else.
+    var reopenedForHotkeys: Bool {
+        get { defaults.bool(forKey: "setup.reopenedForHotkeys") }
+        nonmutating set { defaults.set(newValue, forKey: "setup.reopenedForHotkeys") }
+    }
+
     /// A Mac where everything works never sees setup. One quit halfway, which macOS
     /// itself may ask for, comes back to it, and so does one that lost a permission it
     /// had. Setup closed with something missing stays closed.

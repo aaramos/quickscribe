@@ -270,13 +270,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSLog("QuickScribe: accessibility at launch: \(AXIsProcessTrusted() ? "granted" : "not granted")")
         if session.activate() {
             NSLog("QuickScribe: hotkeys started at launch")
+            setupMemory.reopenedForHotkeys = false
             applyIcon(animated: false, dimmed: cleanupDown)
             statusItem.button?.toolTip = readyTip
             rebuildMenu()
             return
         }
-        // With no permission missing, the timer below tries once more before
-        // anyone is asked to relaunch.
+        // With no permission missing, the timer below tries a few more times before
+        // anyone is asked for anything.
+        var tries = 0
+        let reopened = setupMemory.reopenedForHotkeys
         if let missing = HotkeyBlock.missingPermission() { showHotkeyBlock(missing) }
         NSLog("QuickScribe: waiting timer started (checks every 2 s)")
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
@@ -288,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // menu the user may be reading shut, and the poll ran forever).
                     // Granting one can uncover the other, and that is worth saying.
                     if missing != self.hotkeyBlock { self.showHotkeyBlock(missing) }
+                    tries = 0
                     return
                 }
                 // Already tried without Input Monitoring: wait for it, don't retry.
@@ -297,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.session.activate() {
                     t.invalidate()
                     NSLog("QuickScribe: hotkeys started after grant")
+                    self.setupMemory.reopenedForHotkeys = false
                     self.applyIcon(animated: false, dimmed: self.cleanupDown)
                     self.statusItem.button?.toolTip = self.readyTip
                     if !self.setupWindow.isOpen {
@@ -304,8 +309,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     self.rebuildMenu()
                 } else {
-                    let block = HotkeyBlock.afterFailedStart()
+                    tries += 1
+                    guard let block = HotkeyBlock.afterFailedStart(tries: tries, reopened: reopened) else { return }
                     if block == .needsRelaunch {
+                        self.setupMemory.reopenedForHotkeys = true
                         // Trusted but tap refused (tccd cache race): force an
                         // app relaunch so the grant is re-evaluated fresh.
                         t.invalidate()
