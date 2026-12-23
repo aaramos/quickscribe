@@ -70,6 +70,7 @@ extension SettingsWindow {
         } else {
             wordsOutLabel.isHidden = true
         }
+        fitWindow()
     }
 
     // MARK: - Connection actions
@@ -96,6 +97,7 @@ extension SettingsWindow {
         Task { [weak self] in
             let report = await Self.runConnectionTest(settings: s, apiKey: key)
             self?.connectionStatus.stringValue = report
+            self?.fitWindow()   // a long report must not push Ask Mode out of view
             self?.connectionTestButton.isEnabled = true
         }
     }

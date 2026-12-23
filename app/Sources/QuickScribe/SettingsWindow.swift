@@ -1,9 +1,9 @@
 import AppKit
 import QuickScribeCore
 
-/// One-screen Settings: the custom service connection, the editable "Refine
-/// Prompts" for each mode, and a sandbox that runs the text on screen without
-/// saving it.
+/// One-screen Settings: the custom service connection, Ask Mode, and, folded away
+/// until wanted, the editable "Refine Prompts" for each mode with a sandbox that runs
+/// the text on screen without saving it.
 @MainActor
 final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private static let sampleDictation =
@@ -30,6 +30,12 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private let sampleInput = SettingsWindow.makeTextView()
     private let testButton = NSButton(title: "Test Prompt", target: nil, action: nil)
     private let testOutput = SettingsWindow.makeTextView()
+
+    /// Opens and closes the prompt editor. Closed at first, so everything else fits.
+    private let promptsToggle = NSButton(title: "Refine Prompts", target: nil, action: nil)
+    private let promptsHint = NSTextField(labelWithString: "")
+    private var promptsBody: NSStackView?
+    private var page: NSStackView?
 
     // Inference server controls. Model choice lives in the menu bar, not here.
     let addressField = NSTextField(string: "")
@@ -115,9 +121,28 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         status.textColor = tokens > PromptLibrary.maxTokens ? .systemRed : .secondaryLabelColor
         saveButton.isEnabled = dirty && tokens <= PromptLibrary.maxTokens
         resetButton.isEnabled = entry.custom || dirty
+        refreshPromptsHint()
+    }
+
+    /// Typing that isn't saved still shows with the section closed.
+    private func refreshPromptsHint() {
+        let unsaved = Self.editableModes.contains { drafts.isDirty($0.id) }
+        promptsHint.stringValue = promptsBody?.isHidden == false ? "" : (unsaved ? "Unsaved changes" : "Change what each mode does")
     }
 
     // MARK: - Actions
+
+    @objc private func promptsToggled() {
+        showPrompts(promptsBody?.isHidden == true)
+        fitWindow()
+    }
+
+    private func showPrompts(_ open: Bool) {
+        promptsBody?.isHidden = !open
+        promptsToggle.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        promptsToggle.setAccessibilityValue(open)
+        refreshPromptsHint()
+    }
 
     @objc private func modeChanged() {
         modeID = Self.editableModes[modePicker.selectedSegment].id
@@ -349,9 +374,7 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
 
         let buttons = NSStackView(views: [status, NSView(), resetButton, saveButton])
-        var views: [NSView] = [
-            serviceStack,
-            heading("Refine Prompts"),
+        let prompts = NSStackView(views: [
             modePicker,
             scrolling(editor, height: 250),
             buttons,
@@ -359,7 +382,25 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             scrolling(sampleInput, height: 60),
             testButton,
             scrolling(testOutput, height: 90),
-        ]
+        ])
+        prompts.orientation = .vertical
+        prompts.alignment = .leading
+        prompts.spacing = 8
+        promptsBody = prompts
+        for view in prompts.arrangedSubviews where view is NSScrollView || view === buttons {
+            view.widthAnchor.constraint(equalToConstant: 608).isActive = true
+        }
+        promptsToggle.isBordered = false
+        promptsToggle.imagePosition = .imageLeading
+        promptsToggle.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        promptsToggle.target = self
+        promptsToggle.action = #selector(promptsToggled)
+        promptsToggle.setAccessibilityRole(.disclosureTriangle)
+        promptsHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        promptsHint.textColor = .secondaryLabelColor
+        let promptsHeader = NSStackView(views: [promptsToggle, promptsHint])
+        promptsHeader.spacing = 8
+        var views: [NSView] = [serviceStack]
         if let askStore {
             let toggle = NSButton(checkboxWithTitle: "Enable Ask mode", target: self, action: #selector(askEnableToggled(_:)))
             toggle.state = askStore.load().enabled ? .on : .off
@@ -375,16 +416,17 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             views.append(askSection)
             askRow.widthAnchor.constraint(equalToConstant: 608).isActive = true
         }
+        views += [promptsHeader, prompts]
+        showPrompts(false)
         // Top-aligned inside the window's scroller: the report can grow and
         // the window still fits a small screen.
         let stack = FlippedStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 16
+        stack.setCustomSpacing(8, after: promptsHeader)
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        for view in stack.arrangedSubviews where view is NSScrollView || view === buttons {
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        }
+        page = stack
 
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -407,15 +449,25 @@ final class SettingsWindow: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         win.title = "\(AppInfo.displayName) Settings"
         win.isReleasedWhenClosed = false
         win.contentView = scroll
-        // Fit a 13-inch MacBook Air at its default 1440x900 (visible height
-        // about 800 points) even when the Test Connection report is full: the
-        // window stays put and the page scrolls inside it.
-        win.layoutIfNeeded()
-        let needed = stack.fittingSize.height
-        let screenCap = (win.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        win.setContentSize(NSSize(width: 640, height: min(max(needed, 360), min(680, screenCap - 60))))
+        fit(win)
         win.center()
         return win
+    }
+
+    func fitWindow() { if let window { fit(window) } }
+
+    /// As tall as the page, up to what fits a 13-inch MacBook Air at its default
+    /// 1440x900 (visible height about 800 points). Past that, or when the Test
+    /// Connection report is full, the page scrolls inside it. The title bar stays put.
+    private func fit(_ win: NSWindow) {
+        guard let page else { return }
+        win.layoutIfNeeded()
+        let screen = (win.screen ?? NSScreen.main)?.visibleFrame
+        let height = min(page.fittingSize.height, 680, (screen?.height ?? 800) - 60)
+        var frame = win.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 640, height: height))
+        frame.origin = NSPoint(x: win.frame.minX, y: win.frame.maxY - frame.height)
+        if let screen { frame.origin.y = max(frame.origin.y, screen.minY) }
+        win.setFrame(frame, display: true)
     }
 
     /// Draws its row list from the top, the way a page does.

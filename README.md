@@ -47,7 +47,7 @@ To build the installer yourself, run `app/make_installer.sh`.
   a clear, complete prompt in place of your words. It never answers the request itself.
   It writes more than a cleanup does, so it may take a few seconds longer.
 - Hold **⌃⌘⇧** to Rewrite one dictation.
-- Edit each mode's instructions (including **Rewrite**) in **Settings…**, and try them on sample text there.
+- Edit each mode's instructions (including **Rewrite**) under **Refine Prompts** in **Settings…**, and try them on sample text there.
 
 ## Ask Mode (optional)
 
