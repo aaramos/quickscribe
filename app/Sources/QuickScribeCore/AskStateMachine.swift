@@ -401,6 +401,12 @@ public struct AskConversationState: Equatable, Sendable {
 
     /// Removes links no tool returned from the finished answer. Returns a note for the
     /// person when any were removed.
+    /// Whether a tool returned this address or the person gave it. The answer view loads a
+    /// picture by itself only then.
+    public func isSourcedMedia(_ address: String) -> Bool {
+        AskMedia.isSourced(address, allowed: toolSeenURLs().union(personGivenURLs()))
+    }
+
     public mutating func removeUnsourcedLinks() -> String? {
         let seen = toolSeenURLs()
         guard !seen.isEmpty, let last = turns.last else { return nil }

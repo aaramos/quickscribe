@@ -359,7 +359,12 @@ public enum AskGrounding {
                     } else {
                         removed += 1
                         let label = (group(3) ?? "").trimmingCharacters(in: .whitespaces)
-                        rebuilt += label.isEmpty || label.lowercased().hasPrefix("http") ? "(link removed)" : label
+                        if group(2) == "!" {
+                            // A picture from an address nobody supplied: never drawn or fetched.
+                            rebuilt += label.isEmpty ? "(picture removed)" : "(picture removed: \(label))"
+                        } else {
+                            rebuilt += label.isEmpty || label.lowercased().hasPrefix("http") ? "(link removed)" : label
+                        }
                     }
                 } else if let url = group(5) ?? group(6) {
                     if isAllowed(url) {

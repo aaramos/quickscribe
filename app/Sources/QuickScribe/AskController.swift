@@ -638,6 +638,11 @@ final class AskController: ObservableObject {
             if !activeTools.isEmpty { additions.append(AskGrounding.toolGuidance) }
             if hasLookupTools || ledger != nil { additions.append(AskGrounding.accuracyRules) }
             if let ledger { additions.append(ledger) }
+            // Only when there can be an address worth showing: from a tool, an earlier
+            // answer's sources, or the person.
+            if !server.isApple, hasLookupTools || ledger != nil || !self.model.personGivenURLs().isEmpty {
+                additions.append(AskMedia.guidance)
+            }
             for addition in additions {
                 sysPrompt = sysPrompt.isEmpty ? addition : "\(sysPrompt)\n\n\(addition)"
             }

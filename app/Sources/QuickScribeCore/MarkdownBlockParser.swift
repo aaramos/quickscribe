@@ -15,6 +15,8 @@ public enum MarkdownBlock: Equatable, Sendable {
     case table(headers: [String], alignments: [MarkdownTableAlignment], rows: [[String]])
     case blockquote(String)
     case thematicBreak
+    /// Pictures, video or audio that stood on lines of their own.
+    case media([AskMediaItem])
 }
 
 public enum MarkdownBlockParser {
@@ -27,7 +29,7 @@ public enum MarkdownBlockParser {
         func flushProse() {
             let joined = proseLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
             if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                blocks.append(.prose(joined))
+                blocks.append(.prose(AskMedia.inlinePicturesAsLinks(joined)))
             }
             proseLines.removeAll()
         }
@@ -93,6 +95,22 @@ public enum MarkdownBlockParser {
             if isThematicBreak(trimmed) {
                 flushProse()
                 blocks.append(.thematicBreak)
+                i += 1
+                continue
+            }
+
+            // A line that is nothing but a picture, a video or audio.
+            if let items = AskMedia.items(onLine: line) {
+                let onlyBlankSince = proseLines.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+                if onlyBlankSince, case .media(let earlier)? = blocks.last,
+                   (earlier + items).allSatisfy({ $0.kind == .image }) {
+                    // Pictures on neighbouring lines sit side by side.
+                    proseLines.removeAll()
+                    blocks[blocks.count - 1] = .media(earlier + items)
+                } else {
+                    flushProse()
+                    blocks.append(.media(items))
+                }
                 i += 1
                 continue
             }

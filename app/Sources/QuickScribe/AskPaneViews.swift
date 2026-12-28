@@ -491,6 +491,7 @@ struct AskConversationPaneView: View {
                                     showsAppleDisclaimer: isLast && turn.serverName == AskServerProfile.apple.name,
                                     hasEnabledMCPServer: controller.hasEnabledMCPServer,
                                     availableWidth: scrollContentWidth > 1 ? max(240, scrollContentWidth - 36) : 544,
+                                    isSourcedMedia: { controller.model.isSourcedMedia($0) },
                                     onCopy: { text, itemID in controller.copyText(text, itemID: itemID) },
                                     onInsert: { controller.insertLastResponse() },
                                     onRetry: { controller.retryLast() },
@@ -743,6 +744,7 @@ private struct TurnView: View {
     let showsAppleDisclaimer: Bool
     let hasEnabledMCPServer: Bool
     let availableWidth: CGFloat
+    let isSourcedMedia: (String) -> Bool
     let onCopy: (String, String) -> Void
     let onInsert: () -> Void
     let onRetry: () -> Void
@@ -870,6 +872,8 @@ private struct TurnView: View {
                             BlockquoteView(markdown: text, isStreamingTail: isTrailingBlock)
                         case .thematicBreak:
                             ThematicBreakView()
+                        case .media(let items):
+                            MediaBlockView(items: items, availableWidth: availableWidth, isSourced: isSourcedMedia)
                         }
                     }
                 }
