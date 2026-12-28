@@ -51,6 +51,7 @@ struct AskSettingsView: View {
     @State private var personaDescription = ""
     @State private var personaDrafting = false
     @State private var personaDraftNote = ""
+    @State private var personaTokenInput = ""
 
     init(controller: AskController) {
         self.controller = controller
@@ -76,12 +77,20 @@ struct AskSettingsView: View {
             .padding(22)
         }
         .frame(minWidth: 660, minHeight: 580)
+        // The shared list changed elsewhere, or a sync tidied it: show that, not the old copy.
+        .onChange(of: controller.settings.personas) { _, shared in
+            guard draft.personas != shared else { return }
+            draft.personas = shared
+            if !shared.contains(where: { $0.id == selectedPersonaID }) { selectedPersonaID = shared.first?.id }
+        }
         .onAppear {
             controller.ensureDefaultServerSynced()
             draft = controller.settings
             selectedServerID = draft.activeServer?.id ?? draft.servers.first?.id
             selectedMCPID = draft.mcpServers.first?.id
             selectedPersonaID = draft.effectivePersona?.id ?? draft.personas.first?.id
+            personaTokenInput = controller.store.mcpToken(for: MCPServerProfile.sharedPersonasID) ?? ""
+            controller.syncPersonas()
             loadKeyForSelected()
             loadMCPTokenForSelected()
             controller.refreshModels()
@@ -720,6 +729,8 @@ struct AskSettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            sharedPersonasRow
+
             HStack(spacing: 8) {
                 TextField("Describe a persona, or paste a prompt you liked", text: $personaDescription)
                     .textFieldStyle(.roundedBorder)
@@ -788,6 +799,34 @@ struct AskSettingsView: View {
                         .padding(.top, 16)
                 }
             }
+        }
+    }
+
+    /// Where the shared list lives. Empty keeps personas on this Mac only.
+    private var sharedPersonasRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Shared list address, e.g. \(MCPServerProfile.sharedPersonasLocalURL) (empty: this Mac only)", text: Binding(
+                    get: { draft.personaServerAddress },
+                    set: { draft.personaServerAddress = $0; commit() }
+                ))
+                .textFieldStyle(.roundedBorder)
+                SecureField("Token, if it needs one", text: $personaTokenInput)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 170)
+                    .onChange(of: personaTokenInput) { _, _ in
+                        try? controller.store.setMCPToken(personaTokenInput, for: MCPServerProfile.sharedPersonasID)
+                    }
+                Button("Sync Now") { controller.syncPersonas() }
+                    .disabled(!controller.usesSharedPersonas)
+            }
+            let problem = MCPServerProfile.sharedPersonas(address: draft.personaServerAddress).addressProblem
+            Text(problem ?? (controller.usesSharedPersonas
+                ? (controller.personaSyncStatus.isEmpty ? "Reading the shared list…" : controller.personaSyncStatus)
+                : "With an address, these personas are one list shared with every app that uses the personas server. Changes here go there, and changes made elsewhere show up here."))
+                .font(.system(size: 11.5))
+                .foregroundStyle(problem == nil ? Color.secondary : Color.red)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -75,8 +75,8 @@ final class AskPersonasTests: XCTestCase {
         XCTAssertEqual(followsDefault.effectivePersona?.name, "Executive Brief")
     }
 
-    func testUnknownVisualsFromLokiReadAsAutomatic() throws {
-        let json = #"{"id":"\#(UUID().uuidString)","name":"N","instructions":"i","visuals":"web_photos"}"#
+    func testUnknownVisualsReadAsAutomatic() throws {
+        let json = #"{"id":"\#(UUID().uuidString)","name":"N","instructions":"i","visuals":"holograms"}"#
         XCTAssertEqual(try JSONDecoder().decode(AskPersona.self, from: Data(json.utf8)).visuals, .auto)
     }
 

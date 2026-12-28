@@ -11,6 +11,9 @@ public enum AskPersonaVisuals: String, Codable, CaseIterable, Identifiable, Send
     case auto
     case tables = "charts_tables"
     case textOnly = "text_only"
+    /// Set by an app that draws pictures. Ask cannot, so here it behaves as `auto`; it is
+    /// kept so that saving a shared persona from Ask does not undo the other app's setting.
+    case webPhotos = "web_photos"
 
     public var id: String { rawValue }
 
@@ -19,6 +22,7 @@ public enum AskPersonaVisuals: String, Codable, CaseIterable, Identifiable, Send
         case .auto: return "Automatic"
         case .tables: return "Favor tables"
         case .textOnly: return "Words only"
+        case .webPhotos: return "Web photos (in apps that show pictures)"
         }
     }
 
@@ -172,7 +176,7 @@ public enum AskPersonaRules {
             parts.append("Visuals: favor a Markdown table wherever numbers, options or positions are compared, as long as it carries information the text would not show as clearly.")
         case .textOnly:
             parts.append("Visuals: words only. No tables, unless the person's message asks for one.")
-        case .auto:
+        case .auto, .webPhotos:
             break
         }
         parts.append(persona.instructions.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -242,7 +246,7 @@ public enum AskPersonaDraft {
         switch visuals {
         case .tables: hint = " Include a compact Markdown comparison or metrics table whenever structured numbers or trade-offs are involved."
         case .textOnly: hint = " Keep the output strictly clean prose without tables."
-        case .auto: hint = ""
+        case .auto, .webPhotos: hint = ""
         }
         let instructions = "Follow this response style on every reply: \(normalized).\(hint) Ground claims in verified sources when facts may be current, and keep formatting clean and scannable."
         return AskPersona(name: name, tagline: tagline,

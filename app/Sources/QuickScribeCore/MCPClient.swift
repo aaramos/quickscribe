@@ -273,7 +273,8 @@ public struct MCPClient: Sendable {
         apiKey: String?,
         name: String,
         argumentsJSON: String,
-        timeout: TimeInterval = 45
+        timeout: TimeInterval = 45,
+        maxOutputChars: Int = MCPClient.maxToolOutputChars
     ) async throws -> MCPToolCallResult {
         let trimmedArgs = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
         let args: [String: Any]
@@ -300,7 +301,7 @@ public struct MCPClient: Sendable {
         )
         let isError = (result["isError"] as? Bool) ?? false
         let text = Self.extractText(from: result)
-        return MCPToolCallResult(text: Self.truncate(text), isError: isError)
+        return MCPToolCallResult(text: Self.truncate(text, maxChars: maxOutputChars), isError: isError)
     }
 
     public func testServer(profile: MCPServerProfile, apiKey: String?, timeout: TimeInterval = 10) async -> MCPTestResult {

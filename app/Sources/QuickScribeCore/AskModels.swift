@@ -269,6 +269,8 @@ public struct AskSettings: Codable, Equatable, Sendable {
     /// What the persona menu is set to: a persona id, `AskPersonaRules.none`, or nil to follow
     /// the default. It stays as chosen from one chat to the next.
     public var personaChoice: String?
+    /// Where the shared personas list is served, or empty to keep the list on this Mac only.
+    public var personaServerAddress: String
 
     public init(
         enabled: Bool = false,
@@ -293,7 +295,8 @@ public struct AskSettings: Codable, Equatable, Sendable {
         timeoutDefaultsVersion: Int = AskSettings.currentTimeoutDefaultsVersion,
         personas: [AskPersona] = AskPersona.starters,
         defaultPersonaID: UUID? = nil,
-        personaChoice: String? = nil
+        personaChoice: String? = nil,
+        personaServerAddress: String = ""
     ) {
         self.enabled = enabled
         self.quickChord = quickChord
@@ -318,6 +321,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         self.personas = personas
         self.defaultPersonaID = defaultPersonaID
         self.personaChoice = personaChoice
+        self.personaServerAddress = personaServerAddress
     }
 
     /// The persona the next answer uses, or nil for none.
@@ -331,7 +335,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         case pillCorner, polishTimeoutSeconds, firstTokenTimeoutSeconds
         case mcpServers, mcpToolsEnabled, shareTimeAndLocation, customLocation, didSeedDefaultWeatherMCP
         case privacyDefaultsVersion, timeoutDefaultsVersion
-        case personas, defaultPersonaID, personaChoice
+        case personas, defaultPersonaID, personaChoice, personaServerAddress
     }
 
     public init(from decoder: Decoder) throws {
@@ -359,6 +363,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         personas = try c.decodeIfPresent([AskPersona].self, forKey: .personas) ?? AskPersona.starters
         defaultPersonaID = try c.decodeIfPresent(UUID.self, forKey: .defaultPersonaID)
         personaChoice = try c.decodeIfPresent(String.self, forKey: .personaChoice)
+        personaServerAddress = try c.decodeIfPresent(String.self, forKey: .personaServerAddress) ?? ""
     }
 
     /// Everything that can answer: Apple's model, then the saved servers.

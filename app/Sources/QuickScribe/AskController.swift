@@ -215,10 +215,98 @@ final class AskController: ObservableObject {
     func updateSettings(_ changed: AskSettings) {
         var updated = changed
         updated.keepAppleIfInUse()
+        let before = settings
         settings = updated
         store.save(updated)
         model.activeThinking = updated.effectiveThinking
         onSettingsChanged?()
+        if before.personaServerAddress != updated.personaServerAddress {
+            personaBase = nil   // another list, or none: nothing here is known to it yet
+            syncPersonas(after: 1.0)
+        } else if before.personas != updated.personas, !applyingSharedPersonas {
+            syncPersonas(after: 1.0)   // typing settles before anything is sent
+        }
+    }
+
+    // MARK: - Shared personas
+
+    /// What the Personas section of Ask Settings says about the shared list.
+    @Published private(set) var personaSyncStatus = ""
+    /// The shared list as last read, so the next sync knows what changed here since.
+    private var personaBase: [AskPersona]?
+    private var personaSyncTask: Task<Void, Never>?
+    private var personaSyncQueued = false
+    private var lastPersonaSync = Date.distantPast
+    private var applyingSharedPersonas = false
+
+    var usesSharedPersonas: Bool {
+        !settings.personaServerAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Brings this Mac's personas and the shared list into step. One sync runs at a time;
+    /// a request made meanwhile runs once it is done.
+    func syncPersonas(after delay: TimeInterval = 0) {
+        guard usesSharedPersonas else {
+            personaBase = nil
+            personaSyncStatus = ""
+            return
+        }
+        guard personaSyncTask == nil else {
+            personaSyncQueued = true
+            return
+        }
+        personaSyncTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            await self?.runPersonaSync()
+            guard let self else { return }
+            self.personaSyncTask = nil
+            if self.personaSyncQueued {
+                self.personaSyncQueued = false
+                self.syncPersonas(after: 0.8)
+            }
+        }
+    }
+
+    /// A read of the shared list before an answer, at most once a minute, and never waited for.
+    private func refreshSharedPersonasIfStale() {
+        guard usesSharedPersonas, Date().timeIntervalSince(lastPersonaSync) > 60 else { return }
+        syncPersonas()
+    }
+
+    private func runPersonaSync() async {
+        let address = settings.personaServerAddress
+        let remote = AskPersonaRemote(address: address, token: store.mcpToken(for: MCPServerProfile.sharedPersonasID),
+                                      client: mcpClient)
+        let localAtStart = settings.personas
+        do {
+            var shared = try await remote.list()
+            let plan = personaBase.map { AskPersonaSync.plan(local: localAtStart, base: $0) }
+                ?? AskPersonaSync.firstContactPlan(local: localAtStart, server: shared)
+            if !plan.isEmpty {
+                try await remote.apply(plan)
+                shared = try await remote.list()
+            }
+            guard settings.personaServerAddress == address else { return }
+            personaBase = shared
+            lastPersonaSync = Date()
+            if settings.personas == localAtStart {
+                let merged = AskPersonaSync.merged(local: localAtStart, server: shared)
+                if merged != settings.personas {
+                    var changed = settings
+                    changed.personas = merged
+                    applyingSharedPersonas = true
+                    updateSettings(changed)
+                    applyingSharedPersonas = false
+                }
+            } else {
+                personaSyncQueued = true   // edited while this ran: send the rest next
+            }
+            personaSyncStatus = "Shared list in step: \(shared.count) \(shared.count == 1 ? "persona" : "personas")."
+        } catch let error as MCPError {
+            personaSyncStatus = "Shared list not reached (\(error.message)) Using the copy on this Mac."
+        } catch {
+            personaSyncStatus = "Shared list not reached. Using the copy on this Mac."
+        }
     }
 
     // MARK: - Spoken Ask entry
@@ -452,6 +540,7 @@ final class AskController: ObservableObject {
 
     private func startAnswerStream(gen: Int) {
         screenProblem = nil
+        refreshSharedPersonasIfStale()
         guard let server = activeServer else {
             model.failStream(.noServer, savedPrompt: model.turns.last?.sentPrompt ?? "")
             notifyState()
