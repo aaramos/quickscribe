@@ -787,6 +787,35 @@ public struct AskLLMClient: Sendable {
         return cleaned
     }
 
+    // MARK: - One short answer
+
+    /// One reply to one message, with no thinking and no tools: for small jobs such as
+    /// drafting a persona.
+    public func shortAnswer(
+        profile: AskServerProfile,
+        apiKey: String?,
+        model: String,
+        systemPrompt: String,
+        userText: String,
+        timeout: TimeInterval = 30
+    ) async throws -> String {
+        let messages: [AskChatMessage] = [
+            AskChatMessage(role: .system, text: systemPrompt),
+            AskChatMessage(role: .user, text: userText),
+        ]
+        if profile.isApple {
+            return try await apple.turn(messages: messages, tools: [], allowsToolCalls: false, rewriting: true,
+                                        firstSignalTimeout: timeout, onEvent: { _ in }).content
+        }
+        let raw = try await streamChat(
+            profile: profile, apiKey: apiKey, model: model, messages: messages,
+            thinking: .off, firstSignalTimeout: timeout, onEvent: { _ in }
+        )
+        let cleaned = ReasoningStreamParser.stripThinkBlocks(from: raw)
+        guard !cleaned.isEmpty else { throw AskLLMError.emptyReply }
+        return cleaned
+    }
+
     // MARK: - Profile test
 
     public func testProfile(

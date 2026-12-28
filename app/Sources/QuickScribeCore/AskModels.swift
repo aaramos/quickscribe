@@ -262,6 +262,13 @@ public struct AskSettings: Codable, Equatable, Sendable {
     /// Which timeout default these settings were saved under. 2.3.1 and older saved none (0).
     public var timeoutDefaultsVersion: Int
     public static let currentTimeoutDefaultsVersion = 1
+    /// The saved personas. Settings from before personas existed get the starters.
+    public var personas: [AskPersona]
+    /// The persona used when `personaChoice` is nil.
+    public var defaultPersonaID: UUID?
+    /// What the persona menu is set to: a persona id, `AskPersonaRules.none`, or nil to follow
+    /// the default. It stays as chosen from one chat to the next.
+    public var personaChoice: String?
 
     public init(
         enabled: Bool = false,
@@ -283,7 +290,10 @@ public struct AskSettings: Codable, Equatable, Sendable {
         customLocation: String = "",
         didSeedDefaultWeatherMCP: Bool = true,
         privacyDefaultsVersion: Int = AskSettings.currentPrivacyDefaultsVersion,
-        timeoutDefaultsVersion: Int = AskSettings.currentTimeoutDefaultsVersion
+        timeoutDefaultsVersion: Int = AskSettings.currentTimeoutDefaultsVersion,
+        personas: [AskPersona] = AskPersona.starters,
+        defaultPersonaID: UUID? = nil,
+        personaChoice: String? = nil
     ) {
         self.enabled = enabled
         self.quickChord = quickChord
@@ -305,6 +315,14 @@ public struct AskSettings: Codable, Equatable, Sendable {
         self.didSeedDefaultWeatherMCP = didSeedDefaultWeatherMCP
         self.privacyDefaultsVersion = privacyDefaultsVersion
         self.timeoutDefaultsVersion = timeoutDefaultsVersion
+        self.personas = personas
+        self.defaultPersonaID = defaultPersonaID
+        self.personaChoice = personaChoice
+    }
+
+    /// The persona the next answer uses, or nil for none.
+    public var effectivePersona: AskPersona? {
+        AskPersonaRules.effective(choice: personaChoice, defaultID: defaultPersonaID, personas: personas)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -313,6 +331,7 @@ public struct AskSettings: Codable, Equatable, Sendable {
         case pillCorner, polishTimeoutSeconds, firstTokenTimeoutSeconds
         case mcpServers, mcpToolsEnabled, shareTimeAndLocation, customLocation, didSeedDefaultWeatherMCP
         case privacyDefaultsVersion, timeoutDefaultsVersion
+        case personas, defaultPersonaID, personaChoice
     }
 
     public init(from decoder: Decoder) throws {
@@ -337,6 +356,9 @@ public struct AskSettings: Codable, Equatable, Sendable {
         didSeedDefaultWeatherMCP = try c.decodeIfPresent(Bool.self, forKey: .didSeedDefaultWeatherMCP) ?? false
         privacyDefaultsVersion = try c.decodeIfPresent(Int.self, forKey: .privacyDefaultsVersion) ?? 0
         timeoutDefaultsVersion = try c.decodeIfPresent(Int.self, forKey: .timeoutDefaultsVersion) ?? 0
+        personas = try c.decodeIfPresent([AskPersona].self, forKey: .personas) ?? AskPersona.starters
+        defaultPersonaID = try c.decodeIfPresent(UUID.self, forKey: .defaultPersonaID)
+        personaChoice = try c.decodeIfPresent(String.self, forKey: .personaChoice)
     }
 
     /// Everything that can answer: Apple's model, then the saved servers.

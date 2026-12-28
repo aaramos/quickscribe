@@ -552,6 +552,13 @@ final class AskController: ObservableObject {
             for addition in additions {
                 sysPrompt = sysPrompt.isEmpty ? addition : "\(sysPrompt)\n\n\(addition)"
             }
+            // Last, so it reads as an addition to everything above it.
+            let persona = self.settings.effectivePersona
+            if let persona {
+                let section = AskPersonaRules.promptSection(persona)
+                sysPrompt = sysPrompt.isEmpty ? section : "\(sysPrompt)\n\n\(section)"
+            }
+            self.model.setPersonaNameForCurrentTurn(persona?.name)
             // Looked-up answers should stick to the sources, so sample less freely.
             let temperature: Double? = hasLookupTools ? AskGrounding.lookupTemperature : nil
             if !sysPrompt.isEmpty {
@@ -986,6 +993,43 @@ final class AskController: ObservableObject {
         store.save(settings)
         onSettingsChanged?()
         objectWillChange.send()
+    }
+
+    // MARK: - Personas
+
+    var currentPersona: AskPersona? { settings.effectivePersona }
+
+    var personaOptions: [AskPersonaOption] {
+        let usable = settings.personas.filter(\.isUsable)
+        return usable.isEmpty ? [] : AskPersonaRules.options(personas: usable, defaultID: settings.defaultPersonaID)
+    }
+
+    func isPersonaChosen(_ option: AskPersonaOption) -> Bool {
+        AskPersonaRules.isChosen(option, choice: settings.personaChoice, personas: settings.personas)
+    }
+
+    /// Sets the persona menu: a persona id, `AskPersonaRules.none`, or nil for the default.
+    /// It applies from the next message and stays for later chats.
+    func choosePersona(_ value: String?) {
+        var changed = settings
+        changed.personaChoice = value
+        updateSettings(changed)
+    }
+
+    /// Drafts a persona from a description with the Ask model. Never fails: a slow, absent or
+    /// confused model costs only the wording, and the person gets a plain draft to edit.
+    func draftPersona(from description: String) async -> (persona: AskPersona, usedFallback: Bool) {
+        let fallback = AskPersonaDraft.fallback(description: description)
+        guard let server = activeServer else { return (fallback, true) }
+        let reply = try? await client.shortAnswer(
+            profile: server, apiKey: resolvedAPIKey(for: server), model: activeModelName,
+            systemPrompt: AskPersonaDraft.systemPrompt, userText: AskPersonaDraft.userMessage(description),
+            timeout: 45
+        )
+        if let reply, let persona = AskPersonaDraft.parse(reply: reply, description: description) {
+            return (persona, false)
+        }
+        return (fallback, true)
     }
 
     func setThinkingLevel(_ level: ThinkingLevel) {

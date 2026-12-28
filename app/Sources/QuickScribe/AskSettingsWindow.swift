@@ -47,6 +47,10 @@ struct AskSettingsView: View {
     @State private var mcpTestStatus = ""
     @State private var mcpTesting = false
     @State private var promptTab = 0
+    @State private var selectedPersonaID: UUID?
+    @State private var personaDescription = ""
+    @State private var personaDrafting = false
+    @State private var personaDraftNote = ""
 
     init(controller: AskController) {
         self.controller = controller
@@ -65,6 +69,8 @@ struct AskSettingsView: View {
                 Divider()
                 mcpSection
                 Divider()
+                personasSection
+                Divider()
                 promptsSection
             }
             .padding(22)
@@ -75,6 +81,7 @@ struct AskSettingsView: View {
             draft = controller.settings
             selectedServerID = draft.activeServer?.id ?? draft.servers.first?.id
             selectedMCPID = draft.mcpServers.first?.id
+            selectedPersonaID = draft.effectivePersona?.id ?? draft.personas.first?.id
             loadKeyForSelected()
             loadMCPTokenForSelected()
             controller.refreshModels()
@@ -697,6 +704,175 @@ struct AskSettingsView: View {
         }
     }
 
+    // MARK: - Personas
+
+    private var personasSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Personas")
+                    .font(.headline)
+                Spacer()
+                Button("+ Add Persona") { addPersona() }
+            }
+
+            Text("A persona adds your instructions to how Ask answers. It never turns off web search or the accuracy rules. Pick one for your answers from the persona button in the Ask window. Every persona here can be changed, the starters too.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                TextField("Describe a persona, or paste a prompt you liked", text: $personaDescription)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { draftPersona() }
+                Button(personaDrafting ? "Drafting…" : "Draft") { draftPersona() }
+                    .disabled(personaDrafting || personaDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if !personaDraftNote.isEmpty {
+                Text(personaDraftNote)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if draft.personas.isEmpty {
+                        Text("No personas yet.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(10)
+                    } else {
+                        ForEach(draft.personas) { persona in
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 5) {
+                                    Text(persona.name.isEmpty ? "Untitled" : persona.name)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .lineLimit(1)
+                                    if persona.id == draft.defaultPersonaID {
+                                        Text("Default")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                                    }
+                                }
+                                Text(AskPersonaRules.detail(persona))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(selectedPersonaID == persona.id ? Color.accentColor.opacity(0.14) : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture { selectedPersonaID = persona.id }
+                        }
+                    }
+                }
+                .frame(width: 220, alignment: .topLeading)
+                .padding(6)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.primary.opacity(0.04))
+                )
+
+                if let idx = draft.personas.firstIndex(where: { $0.id == selectedPersonaID }) {
+                    personaEditor(index: idx)
+                } else {
+                    Text("Click + Add Persona, or describe one above and click Draft.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 16)
+                }
+            }
+        }
+    }
+
+    private func personaEditor(index: Int) -> some View {
+        let persona = draft.personas[index]
+        return VStack(alignment: .leading, spacing: 8) {
+            TextField("Name", text: Binding(
+                get: { draft.personas[safe: index]?.name ?? "" },
+                set: { draft.personas[index].name = String($0.prefix(AskPersona.maxNameLength)); commit() }
+            ))
+            .textFieldStyle(.roundedBorder)
+
+            TextField("One line for the menu (optional)", text: Binding(
+                get: { draft.personas[safe: index]?.tagline ?? "" },
+                set: { draft.personas[index].tagline = String($0.prefix(AskPersona.maxTaglineLength)); commit() }
+            ))
+            .textFieldStyle(.roundedBorder)
+
+            Picker("Visuals", selection: Binding(
+                get: { draft.personas[safe: index]?.visuals ?? .auto },
+                set: { draft.personas[index].visuals = $0; commit() }
+            )) {
+                ForEach(AskPersonaVisuals.allCases) { Text($0.label).tag($0) }
+            }
+            .frame(width: 260)
+
+            TextEditor(text: Binding(
+                get: { draft.personas[safe: index]?.instructions ?? "" },
+                set: { draft.personas[index].instructions = String($0.prefix(AskPersona.maxInstructionsLength)); commit() }
+            ))
+            .font(.system(size: 12.5))
+            .frame(height: 130)
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+            )
+
+            HStack {
+                Toggle("Use by default", isOn: Binding(
+                    get: { draft.defaultPersonaID == persona.id },
+                    set: { draft.defaultPersonaID = $0 ? persona.id : nil; commit() }
+                ))
+                .font(.system(size: 12.5))
+                Spacer()
+                Button("Delete", role: .destructive) { removePersona(persona.id) }
+            }
+        }
+    }
+
+    private func addPersona() {
+        let persona = AskPersona(name: "New Persona", instructions: "")
+        draft.personas.append(persona)
+        selectedPersonaID = persona.id
+        commit()
+    }
+
+    /// Chats that used it go back to following the default, and a deleted default leaves none.
+    private func removePersona(_ id: UUID) {
+        draft.personas.removeAll { $0.id == id }
+        if draft.defaultPersonaID == id { draft.defaultPersonaID = nil }
+        if draft.personaChoice == id.uuidString { draft.personaChoice = nil }
+        selectedPersonaID = draft.personas.first?.id
+        commit()
+    }
+
+    private func draftPersona() {
+        let description = personaDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !description.isEmpty, !personaDrafting else { return }
+        personaDrafting = true
+        personaDraftNote = ""
+        Task {
+            let result = await controller.draftPersona(from: description)
+            personaDrafting = false
+            draft = controller.settings
+            draft.personas.append(result.persona)
+            selectedPersonaID = result.persona.id
+            personaDescription = ""
+            personaDraftNote = result.usedFallback
+                ? "The model could not draft this one, so here is a plain version to edit."
+                : "Drafted. Check it and change anything you like."
+            commit()
+        }
+    }
+
     // MARK: - Ask Prompts
 
     private var promptsSection: some View {
@@ -803,4 +979,8 @@ struct AskSettingsView: View {
             }
         }
     }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }

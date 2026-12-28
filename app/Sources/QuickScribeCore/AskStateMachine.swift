@@ -37,6 +37,8 @@ public struct AskTurn: Identifiable, Equatable, Sendable {
     public var thinkingDurationSeconds: TimeInterval?
     /// Something the person should know about how this was answered.
     public var note: String?
+    /// The persona this turn was answered with, if any.
+    public var personaName: String?
     /// Pages and search results the tools returned while answering this turn.
     public var sources: [AskSource] = []
     /// Every address a tool result showed during this turn, normalized.
@@ -358,6 +360,11 @@ public struct AskConversationState: Equatable, Sendable {
     public mutating func appendAnswerDelta(_ delta: String) {
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].response += delta
+    }
+
+    public mutating func setPersonaNameForCurrentTurn(_ name: String?) {
+        guard !turns.isEmpty else { return }
+        turns[turns.count - 1].personaName = name
     }
 
     /// Remembers what a tool result showed, for the link check and for later turns.

@@ -298,6 +298,7 @@ struct AskConfirmSheetView: View {
             HStack(spacing: 8) {
                 ServerModelPickerPill(controller: controller)
                 Spacer(minLength: 4)
+                PersonaPickerPill(controller: controller)
                 if controller.offersThinking { ThinkingPickerPill(controller: controller) }
                 if controller.offersTools { WebToolsTogglePill(controller: controller) }
             }
@@ -602,6 +603,7 @@ struct AskConversationPaneView: View {
         HStack(spacing: 8) {
             ServerModelPickerPill(controller: controller)
             Spacer(minLength: 4)
+            PersonaPickerPill(controller: controller)
             if controller.offersThinking { ThinkingPickerPill(controller: controller) }
             if controller.offersTools { WebToolsTogglePill(controller: controller) }
         }
@@ -886,6 +888,10 @@ private struct TurnView: View {
                 if !turn.isStreaming, let telemetry = turn.telemetry, !telemetry.summaryLine.isEmpty {
                     ResponseTelemetryView(telemetry: telemetry)
                         .padding(.top, 2)
+                }
+
+                if !turn.isStreaming, let personaName = turn.personaName {
+                    caption("Persona: \(personaName)")
                 }
 
                 if !turn.isStreaming, let note = turn.note {
@@ -2134,6 +2140,55 @@ private struct ServerModelPickerPill: View {
         .frame(minWidth: 0, alignment: .leading)
         .layoutPriority(0)
         .onAppear { controller.refreshModels() }
+    }
+}
+
+/// Which persona the next answer uses. Left out until a persona exists.
+private struct PersonaPickerPill: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var controller: AskController
+
+    var body: some View {
+        let options = controller.personaOptions
+        if !options.isEmpty {
+            Menu {
+                ForEach(options) { option in
+                    Button {
+                        controller.choosePersona(option.value)
+                    } label: {
+                        Label("\(option.title) · \(option.detail)",
+                              systemImage: controller.isPersonaChosen(option) ? "checkmark" : "")
+                    }
+                }
+                Divider()
+                Button("Edit Personas…") { controller.openSettings() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "theatermasks")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(controller.currentPersona?.name ?? "No persona")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 130, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.88))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(AskStyle.pillFill(for: colorScheme)))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize(horizontal: true, vertical: false)
+            .help(controller.currentPersona.map { "Persona: \($0.name). \(AskPersonaRules.detail($0))" } ?? "Answers use QuickScribe's usual style.")
+            .accessibilityLabel("Persona: \(controller.currentPersona?.name ?? "none")")
+        }
     }
 }
 
