@@ -137,4 +137,26 @@ final class SpeechRouteTests: XCTestCase {
         let route = SessionController.speechRoute(customChosen: true, overflowed: false, silent: false, hasClip: false)
         guard case .appleOnly(let why) = route, !why.isEmpty else { return XCTFail("\(route)") }
     }
+
+    // MARK: - Quiet voices
+
+    func testAQuietClipIsTurnedUpAndKeepsItsShape() {
+        let quiet: [Int16] = [0, 100, -200, 400, -400, 50]
+        let loud = RecordingBuffer.boosted(quiet)
+        // +22 dB at most: 400 becomes 4800, and every sample grows by the same factor.
+        XCTAssertEqual(loud, [0, 1200, -2400, 4800, -4800, 600])
+    }
+
+    func testAFaintButNotTinyClipIsBroughtToTheTargetPeak() {
+        let loud = RecordingBuffer.boosted([4000, -2000, 1000])
+        XCTAssertEqual(loud[0], Int16((RecordingBuffer.boostedPeak * 32767).rounded()))
+        XCTAssertEqual(Double(loud[1]) / Double(loud[0]), -0.5, accuracy: 0.001)
+    }
+
+    func testNormalSpeechAndDigitalSilenceAreLeftAlone() {
+        let normal: [Int16] = [12_000, -9_000, 300]
+        XCTAssertEqual(RecordingBuffer.boosted(normal), normal)
+        XCTAssertEqual(RecordingBuffer.boosted([0, 0, 0]), [0, 0, 0])
+        XCTAssertEqual(RecordingBuffer.boosted([]), [])
+    }
 }

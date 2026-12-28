@@ -73,7 +73,15 @@ extension SessionController {
             return
         }
         captureOwner = .none
-        if heardNothing || serviceSaidNoSpeech || raw.isEmpty {
+        // Words that showed on screen while the key was held are proof somebody spoke, however
+        // quietly: a soft voice can stay under the loudness floor, and a speech service can
+        // call a faint clip "no speech". Those words are used rather than thrown away.
+        let hadLiveWords = !liveFallback.isEmpty
+        if hadLiveWords && (serviceSaidNoSpeech || raw.isEmpty) {
+            NSLog("QuickScribe: quiet clip, using the words heard live (\(liveFallback.count) chars)")
+            raw = liveFallback
+        }
+        if raw.isEmpty || ((heardNothing || serviceSaidNoSpeech) && !hadLiveWords) {
             serviceHeardNoSpeech = false   // spent with this session, whatever it said
             // A notice set for this session (the length limit) explains the
             // emptiness better than a generic line, so it wins here too.

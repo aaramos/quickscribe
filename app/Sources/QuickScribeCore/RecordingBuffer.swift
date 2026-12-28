@@ -59,7 +59,25 @@ public final class RecordingBuffer: @unchecked Sendable {
     /// The clip, and whether it was cut by the limit. Blocks until every
     /// append so far is in: the caller is about to read the recording.
     public func wav() -> (data: Data, overflowed: Bool) {
-        queue.sync { (Self.wavData(samples), didOverflow) }
+        queue.sync { (Self.wavData(Self.boosted(samples)), didOverflow) }
+    }
+
+    // MARK: - Quiet voices
+
+    /// A clip whose loudest moment is under this (about -12 dBFS) is turned up.
+    static let quietPeak: Double = 0.25
+    /// Where the loudest moment of a turned-up clip lands (about -4 dBFS).
+    static let boostedPeak: Double = 0.6
+    /// Never more than this (about +22 dB), so a silent room is not turned into a roar.
+    static let maxBoost: Double = 12
+
+    /// A softly spoken clip, turned up so a speech service hears it as speech and not as
+    /// a quiet room. A clip of normal loudness, or of digital silence, comes back as it was.
+    static func boosted(_ samples: [Int16]) -> [Int16] {
+        let peak = samples.reduce(0) { max($0, abs(Int($1))) }
+        guard peak > 0, Double(peak) < quietPeak * 32767 else { return samples }
+        let gain = min(maxBoost, boostedPeak * 32767 / Double(peak))
+        return samples.map { Int16(max(-32768, min(32767, (Double($0) * gain).rounded()))) }
     }
 
     /// Clears and stops accepting appends: a recording that is gone must not

@@ -446,6 +446,54 @@ final class SessionReleaseTests: XCTestCase {
 
     // MARK: - Ask live-word recovery
 
+    private func saidCouldNotHear() -> Bool {
+        session.pillLog.contains {
+            if case .error(let msg) = $0 { return msg.contains("Couldn't hear you") }
+            return false
+        }
+    }
+
+    /// A soft voice stays under the loudness floor, yet its words showed on screen.
+    func testDictationKeepsWordsShownLiveWhenTheVoiceWasUnderTheSilenceFloor() async {
+        chooseAppleSpeech()
+        session.appleModelReadyOverride = false
+        session.lastLiveWords = "Send it on Friday"
+        session.silentSessionOverride = true
+
+        session.resolveFinalText("Send it on Friday", generation: session.generation)
+        await waitUntil { self.insertedAfter != nil }
+
+        XCTAssertEqual(insertedAfter?.contains("Friday"), true, String(describing: insertedAfter))
+        XCTAssertFalse(saidCouldNotHear())
+    }
+
+    /// A speech service that calls a faint clip "no speech" must not discard words seen live.
+    func testDictationUsesLiveWordsWhenTheServiceSaysNoSpeech() async {
+        chooseAppleSpeech()
+        session.appleModelReadyOverride = false
+        session.lastLiveWords = "Call the dentist tomorrow"
+        session.silentSessionOverride = false
+        session.serviceHeardNoSpeech = true
+
+        session.resolveFinalText("Thank you.", generation: session.generation)
+        await waitUntil { self.insertedAfter != nil }
+
+        XCTAssertEqual(insertedAfter?.contains("dentist"), true, String(describing: insertedAfter))
+        XCTAssertEqual(insertedAfter?.contains("Thank you"), false)
+        XCTAssertFalse(saidCouldNotHear())
+    }
+
+    func testDictationStillRefusesASilentSessionWithNoLiveWords() async {
+        session.lastLiveWords = ""
+        session.silentSessionOverride = true
+
+        session.resolveFinalText("Thank you.", generation: session.generation)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+
+        XCTAssertNil(insertedAfter)
+        XCTAssertTrue(saidCouldNotHear())
+    }
+
     func testAskUsesRecognizedWordsEvenWhenSilenceFloorTrippedAfterLiveWordsShown() {
         var received: (String, Bool)?
         var emptyCalled = false
