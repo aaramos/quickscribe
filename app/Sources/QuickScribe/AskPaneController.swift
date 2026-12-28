@@ -2,7 +2,7 @@ import AppKit
 import QuickScribeCore
 import SwiftUI
 
-/// Non-activating floating NSPanel that never steals keyboard focus unless explicitly allowed.
+/// Non-activating NSPanel that never steals keyboard focus unless explicitly allowed.
 final class NonActivatingAskPanel: NSPanel {
     var allowsKeyFocus: Bool = false
     var onCloseRequested: (() -> Void)?
@@ -10,6 +10,13 @@ final class NonActivatingAskPanel: NSPanel {
 
     override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
+
+    /// An ordinary-level panel of an app that is not in front does not come forward by
+    /// itself when clicked, since the click does not activate the app.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, level == .normal { orderFrontRegardless() }
+        super.sendEvent(event)
+    }
 
     override func mouseDown(with event: NSEvent) {
         allowsKeyFocus = true
@@ -52,6 +59,8 @@ final class AskPaneController: NSObject, NSWindowDelegate {
     private let paneHostingView: NSHostingView<AskPaneRootView>
     private var localKeyMonitor: Any?
     private var appearanceObservation: NSKeyValueObservation?
+    private var occlusionObserver: NSObjectProtocol?
+    private var occlusionCheck: DispatchWorkItem?
     private var lastWindowState: AskWindowState = .hidden
 
     private static let paneFrameKey = "ask.pane.frame.v1"
@@ -60,6 +69,7 @@ final class AskPaneController: NSObject, NSWindowDelegate {
     private static let defaultErrorSize = NSSize(width: 480, height: 320)
     static let minPaneSize = NSSize(width: 440, height: 240)
     private static let cornerInset: CGFloat = 18
+    private static let occlusionSettleSeconds = 0.6
 
     init(controller: AskController) {
         self.controller = controller
@@ -106,15 +116,18 @@ final class AskPaneController: NSObject, NSWindowDelegate {
         panePanel.title = "QuickScribe Ask"
         panePanel.titlebarAppearsTransparent = true
         panePanel.titleVisibility = .hidden
-        panePanel.isFloatingPanel = true
-        panePanel.level = .floating
+        // An ordinary window: it opens in front, and a window clicked afterwards covers it
+        // like any other. Only the corner pill stays above everything.
+        panePanel.isFloatingPanel = false
+        panePanel.level = .normal
         panePanel.hidesOnDeactivate = false
         panePanel.isOpaque = false
         panePanel.backgroundColor = .clear
         panePanel.hasShadow = true
         panePanel.isMovable = true
         panePanel.isMovableByWindowBackground = true
-        panePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Stays on the desktop it was opened on, and comes to the current one when asked for.
+        panePanel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         // Otherwise SwiftUI replaces the window's size limits with ones from its content.
         paneHostingView.sizingOptions = []
         panePanel.contentView = paneHostingView
@@ -157,10 +170,37 @@ final class AskPaneController: NSObject, NSWindowDelegate {
             self?.pillPanel.ignoresMouseEvents = hide
         }
         controller.onFocusRequested = { [weak self] in self?.focusPane() }
+
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: panePanel, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.paneOcclusionChanged() }
+        }
+    }
+
+    /// An answer wholly covered by other windows (or left behind on another desktop) would be
+    /// hard to find again, so it shrinks to the corner pill, which stays on top. A window
+    /// that is only partly covered stays where it is.
+    private func paneOcclusionChanged() {
+        occlusionCheck?.cancel()
+        guard paneIsOutOfSight else { return }
+        // Opening, moving between desktops and waking the screen all pass through "covered".
+        let check = DispatchWorkItem { [weak self] in
+            guard let self, self.paneIsOutOfSight else { return }
+            self.handleMinimizeRequest()
+        }
+        occlusionCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.occlusionSettleSeconds, execute: check)
+    }
+
+    private var paneIsOutOfSight: Bool {
+        guard panePanel.isVisible, panePanel.alphaValue > 0, !panePanel.isKeyWindow else { return false }
+        return !panePanel.occlusionState.contains(.visible)
     }
 
     deinit {
         appearanceObservation?.invalidate()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
     }
 
@@ -223,6 +263,11 @@ final class AskPaneController: NSObject, NSWindowDelegate {
             panePanel.standardWindowButton(.miniaturizeButton)?.isEnabled = true
             panePanel.standardWindowButton(.zoomButton)?.isEnabled = true
             let wasConversation = (previousState == .streaming || previousState == .done)
+            // A new question brings the answer forward again, wherever the window had got to.
+            let newTurn = state == .streaming && previousState == .done
+            if newTurn, panePanel.isVisible {
+                panePanel.orderFrontRegardless()
+            }
             if !wasConversation || !panePanel.isVisible {
                 if !panePanel.isKeyWindow {
                     panePanel.allowsKeyFocus = false
