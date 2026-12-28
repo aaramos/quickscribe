@@ -687,6 +687,7 @@ public struct AskLLMClient: Sendable {
         thinking: ThinkingLevel,
         tools: [MCPToolDefinition] = [],
         toolChoice: String = "auto",
+        temperature: Double? = nil,
         firstSignalTimeout: TimeInterval = AskSettings.defaultFirstTokenTimeout,
         onEvent: @escaping @Sendable (AskStreamEvent) -> Void
     ) async throws -> AskStreamResult {
@@ -710,7 +711,8 @@ public struct AskLLMClient: Sendable {
             includeThinkingFields: true,
             includeStreamOptions: true,
             tools: tools,
-            toolChoice: toolChoice
+            toolChoice: toolChoice,
+            temperature: temperature
         )
         do {
             return try await performStream(
@@ -729,7 +731,8 @@ public struct AskLLMClient: Sendable {
                 includeThinkingFields: false,
                 includeStreamOptions: false,
                 tools: tools,
-                toolChoice: toolChoice
+                toolChoice: toolChoice,
+                temperature: temperature
             )
             do {
                 return try await performStream(

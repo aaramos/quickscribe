@@ -541,10 +541,19 @@ final class AskController: ObservableObject {
                 )
                 sysPrompt = sysPrompt.isEmpty ? ctxBlock : "\(sysPrompt)\n\n\(ctxBlock)"
             }
-            if !activeTools.isEmpty {
-                let guidance = "You have tools available (such as current time, user location, weather, and web search/scrape when enabled). Use them whenever live facts, local weather, forecasts, alerts, times, or source links are needed, and cite sources clearly."
-                sysPrompt = sysPrompt.isEmpty ? guidance : "\(sysPrompt)\n\n\(guidance)"
+            // Tools beyond this Mac's own clock and location: they bring in outside facts.
+            let hasLookupTools = activeTools.contains { $0.serverID != AskLocalContextFormatter.localServerID }
+            // Apple's model has too little room for the sources of earlier turns.
+            let ledger = server.isApple ? nil : AskGrounding.ledgerBlock(turns: self.model.earlierSources())
+            var additions: [String] = []
+            if !activeTools.isEmpty { additions.append(AskGrounding.toolGuidance) }
+            if hasLookupTools || ledger != nil { additions.append(AskGrounding.accuracyRules) }
+            if let ledger { additions.append(ledger) }
+            for addition in additions {
+                sysPrompt = sysPrompt.isEmpty ? addition : "\(sysPrompt)\n\n\(addition)"
             }
+            // Looked-up answers should stick to the sources, so sample less freely.
+            let temperature: Double? = hasLookupTools ? AskGrounding.lookupTemperature : nil
             if !sysPrompt.isEmpty {
                 messages.append(AskChatMessage(role: .system, text: sysPrompt))
             }
@@ -560,7 +569,7 @@ final class AskController: ObservableObject {
                     if isFinalRound && !activeTools.isEmpty {
                         roundMessages.append(AskChatMessage(
                             role: .system,
-                            text: "You have gathered enough information from tools. Tool calling is now finished—do not output any <tool_call> tags or request further tools. Write the complete, well-structured final answer now based on the gathered sources."
+                            text: AskGrounding.finalRoundNudge
                         ))
                     }
                     let result = try await self.client.streamChatTurn(
@@ -571,6 +580,7 @@ final class AskController: ObservableObject {
                         thinking: thinking,
                         tools: activeTools,
                         toolChoice: isFinalRound ? "none" : "auto",
+                        temperature: temperature,
                         firstSignalTimeout: timeout,
                         onEvent: { [weak self] event in
                             Task { @MainActor in
@@ -622,7 +632,7 @@ final class AskController: ObservableObject {
                             let fallbackMessages = roundMessages + [
                                 AskChatMessage(
                                     role: .user,
-                                    text: "Please synthesize your final answer in plain Markdown using the information gathered above."
+                                    text: AskGrounding.fallbackSynthesisRequest
                                 ),
                             ]
                             if let synth = try? await self.client.streamChatTurn(
@@ -632,6 +642,7 @@ final class AskController: ObservableObject {
                                 messages: fallbackMessages,
                                 thinking: .off,
                                 tools: [],
+                                temperature: temperature,
                                 firstSignalTimeout: timeout,
                                 onEvent: { [weak self] event in
                                     Task { @MainActor in
@@ -663,8 +674,9 @@ final class AskController: ObservableObject {
                         self.activeTurnFirstSignal = nil
                         self.activeThinkingStart = nil
                         self.activeThinkingAccumulated = 0
+                        let linkNote = self.model.removeUnsourcedLinks()
                         self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs,
-                                                note: [screenNote, result.note].compactMap { $0 }.joined(separator: " ").nilIfEmpty)
+                                                note: [screenNote, result.note, linkNote].compactMap { $0 }.joined(separator: " ").nilIfEmpty)
                         self.notifyState()
                         return
                     }
@@ -733,6 +745,11 @@ final class AskController: ObservableObject {
                             )
                             guard self.requestGeneration == gen, !Task.isCancelled else { return }
                             self.model.finishToolActivity(id: activity.id, isError: callResult.isError)
+                            if !callResult.isError {
+                                self.model.recordToolEvidence(AskGrounding.evidence(
+                                    toolName: route.toolName, argumentsJSON: call.argumentsJSON, resultText: callResult.text
+                                ))
+                            }
                             self.notifyState()
                             messages.append(AskChatMessage(
                                 role: .tool,
@@ -773,7 +790,9 @@ final class AskController: ObservableObject {
                 self.activeTurnFirstSignal = nil
                 self.activeThinkingStart = nil
                 self.activeThinkingAccumulated = 0
-                self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs, note: screenNote)
+                let linkNote = self.model.removeUnsourcedLinks()
+                self.model.finishStream(telemetry: merged, thinkingDuration: thinkSecs,
+                                        note: [screenNote, linkNote].compactMap { $0 }.joined(separator: " ").nilIfEmpty)
                 self.notifyState()
             } catch {
                 guard self.requestGeneration == gen, !Task.isCancelled else { return }

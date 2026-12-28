@@ -37,6 +37,10 @@ public struct AskTurn: Identifiable, Equatable, Sendable {
     public var thinkingDurationSeconds: TimeInterval?
     /// Something the person should know about how this was answered.
     public var note: String?
+    /// Pages and search results the tools returned while answering this turn.
+    public var sources: [AskSource] = []
+    /// Every address a tool result showed during this turn, normalized.
+    public var seenURLs: Set<String> = []
 
     public init(
         id: UUID = UUID(),
@@ -354,6 +358,49 @@ public struct AskConversationState: Equatable, Sendable {
     public mutating func appendAnswerDelta(_ delta: String) {
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].response += delta
+    }
+
+    /// Remembers what a tool result showed, for the link check and for later turns.
+    public mutating func recordToolEvidence(_ evidence: AskToolEvidence) {
+        guard !turns.isEmpty, !evidence.isEmpty else { return }
+        let idx = turns.count - 1
+        turns[idx].sources = AskGrounding.merged(turns[idx].sources + evidence.sources)
+        turns[idx].seenURLs.formUnion(evidence.seenURLs)
+    }
+
+    /// The sources of each finished turn before the current one, oldest first.
+    public func earlierSources() -> [[AskSource]] {
+        turns.dropLast().map(\.sources)
+    }
+
+    /// Addresses the answer may link to: those any tool showed in this chat. Empty when no
+    /// tool returned an address, and then links are not checked at all.
+    public func toolSeenURLs() -> Set<String> {
+        turns.reduce(into: Set<String>()) { $0.formUnion($1.seenURLs) }
+    }
+
+    /// Addresses the person gave: in what they said, typed, or showed on screen.
+    public func personGivenURLs() -> Set<String> {
+        var urls = Set<String>()
+        for turn in turns {
+            urls.formUnion(AskGrounding.urls(in: turn.rawTranscript))
+            urls.formUnion(AskGrounding.urls(in: turn.sentPrompt))
+            for item in turn.attachments {
+                if let words = item.screen?.text { urls.formUnion(AskGrounding.urls(in: words)) }
+            }
+        }
+        return urls
+    }
+
+    /// Removes links no tool returned from the finished answer. Returns a note for the
+    /// person when any were removed.
+    public mutating func removeUnsourcedLinks() -> String? {
+        let seen = toolSeenURLs()
+        guard !seen.isEmpty, let last = turns.last else { return nil }
+        let check = AskGrounding.checkLinks(in: last.response, allowed: seen.union(personGivenURLs()))
+        guard check.removed > 0 else { return nil }
+        turns[turns.count - 1].response = check.text
+        return AskGrounding.removedLinksNote(check.removed)
     }
 
     public mutating func clearIntermediateResponseForToolRound() {
